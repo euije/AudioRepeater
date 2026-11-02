@@ -414,206 +414,207 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            PlaybackBackendControls(
-                selected = selectedBackend, rootAvailable = rootAvailable,
-                rootChecking = !rootCheckComplete, initSupported = initSupported, enabled = !isPlaying,
-                onSelect = { backend ->
-                    selectedBackend = backend
-                    playbackPathStatus = selectedPlaybackPathStatus(
-                        backend == PlaybackBackend.ALSA_ROOT, backend == PlaybackBackend.AAUDIO,
-                        backend == PlaybackBackend.ALSA_INIT)
-                },
-                onCheckRoot = { rootCheckGeneration += 1 }
-            )
-            Text(
-                text = playbackPathStatus,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            PlaybackProcessingControls(
-                value = processing, onChange = { processing = it }, enabled = !isPlaying,
-                supportsProcessing = selectedBackend == PlaybackBackend.AUDIO_TRACK
-            )
-            SettingsDivider("Recording")
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = recordUnprocessed, onCheckedChange = { recordUnprocessed = it },
-                    enabled = !isPlaying, modifier = Modifier.size(36.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Record microphone", style = MaterialTheme.typography.bodySmall)
-                    RecordingStatusText(state = recordingState)
-                }
-            }
-            PhysicalAudioControls(processing.audioIo, { processing = processing.copy(audioIo=it) },
-                selectedBackend, rootAvailable, !isPlaying, recordUnprocessed)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RepeatTextField(value = defaultRepeatText,
-                    onValueChange = { defaultRepeatText = sanitizeRepeatInput(it) },
-                    label = "Default repeats", modifier = Modifier.width(168.dp), enabled = !isPlaying)
-                FilledTonalButton(onClick = { documentLauncher.launch(createWavPickerIntent()) },
-                    enabled = rootCheckComplete && debugConfigLoaded && !isPlaying && !isImporting && defaultRepeat != null) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(if (isImporting) "Adding" else "Add files")
-                }
-                FilledTonalButton(onClick = {
-                    items.indices.forEach { index -> items[index] = items[index].copy(repeatText = defaultRepeatText) }
-                }, enabled = !isPlaying && defaultRepeat != null && items.isNotEmpty()) {
-                    Text("Apply")
-                }
-                DelayTextField(value = sameFileDelayText,
-                    onValueChange = { sameFileDelayText = sanitizeDelayInput(it) },
-                    label = "Repeat delay (s)", modifier = Modifier.width(168.dp), enabled = !isPlaying)
-                DelayTextField(value = differentFileDelayText,
-                    onValueChange = { differentFileDelayText = sanitizeDelayInput(it) },
-                    label = "File delay (s)", modifier = Modifier.width(160.dp), enabled = !isPlaying)
-            }
+            item(key = "playback-settings") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PlaybackBackendControls(
+                        selected = selectedBackend, rootAvailable = rootAvailable,
+                        rootChecking = !rootCheckComplete, initSupported = initSupported, enabled = !isPlaying,
+                        onSelect = { backend ->
+                            selectedBackend = backend
+                            playbackPathStatus = selectedPlaybackPathStatus(
+                                backend == PlaybackBackend.ALSA_ROOT, backend == PlaybackBackend.AAUDIO,
+                                backend == PlaybackBackend.ALSA_INIT)
+                        },
+                        onCheckRoot = { rootCheckGeneration += 1 }
+                    )
+                    Text(
+                        text = playbackPathStatus,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    PlaybackProcessingControls(
+                        value = processing, onChange = { processing = it }, enabled = !isPlaying,
+                        supportsProcessing = selectedBackend == PlaybackBackend.AUDIO_TRACK
+                    )
+                    SettingsDivider("Recording")
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = recordUnprocessed, onCheckedChange = { recordUnprocessed = it },
+                            enabled = !isPlaying, modifier = Modifier.size(36.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Record microphone", style = MaterialTheme.typography.bodySmall)
+                            RecordingStatusText(state = recordingState)
+                        }
+                    }
+                    PhysicalAudioControls(processing.audioIo, { processing = processing.copy(audioIo=it) },
+                        selectedBackend, rootAvailable, !isPlaying, recordUnprocessed)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RepeatTextField(value = defaultRepeatText,
+                            onValueChange = { defaultRepeatText = sanitizeRepeatInput(it) },
+                            label = "Default repeats", modifier = Modifier.width(168.dp), enabled = !isPlaying)
+                        FilledTonalButton(onClick = { documentLauncher.launch(createWavPickerIntent()) },
+                            enabled = rootCheckComplete && debugConfigLoaded && !isPlaying && !isImporting && defaultRepeat != null) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(if (isImporting) "Adding" else "Add files")
+                        }
+                        FilledTonalButton(onClick = {
+                            items.indices.forEach { index -> items[index] = items[index].copy(repeatText = defaultRepeatText) }
+                        }, enabled = !isPlaying && defaultRepeat != null && items.isNotEmpty()) {
+                            Text("Apply")
+                        }
+                        DelayTextField(value = sameFileDelayText,
+                            onValueChange = { sameFileDelayText = sanitizeDelayInput(it) },
+                            label = "Repeat delay (s)", modifier = Modifier.width(168.dp), enabled = !isPlaying)
+                        DelayTextField(value = differentFileDelayText,
+                            onValueChange = { differentFileDelayText = sanitizeDelayInput(it) },
+                            label = "File delay (s)", modifier = Modifier.width(160.dp), enabled = !isPlaying)
+                    }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = {
-                        val queue = items.filter { item -> item.isPlaybackEnabled }.mapNotNull { item ->
-                            item.repeatText.toPositiveRepeatCountOrNull()?.let { repeatCount ->
-                                QueueItem(
-                                    sourceUri = item.uri,
-                                    localPath = item.localPath,
-                                    displayName = item.displayName,
-                                    repeatCount = repeatCount
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                val queue = items.filter { item -> item.isPlaybackEnabled }.mapNotNull { item ->
+                                    item.repeatText.toPositiveRepeatCountOrNull()?.let { repeatCount ->
+                                        QueueItem(
+                                            sourceUri = item.uri,
+                                            localPath = item.localPath,
+                                            displayName = item.displayName,
+                                            repeatCount = repeatCount
+                                        )
+                                    }
+                                }
+                                startOrRequestPlayback(
+                                    QueuePlaybackRequest(
+                                        items = queue,
+                                        sameFileDelayMillis = sameFileDelayMillis ?: 0L,
+                                        differentFileDelayMillis = differentFileDelayMillis ?: 0L,
+                                        useAaudioExclusive = useAaudioExclusive,
+                                        useDirectAlsa = useDirectAlsa,
+                                        useDirectAlsaInitHijack = useDirectAlsaInitHijack,
+                                        useLowLatencyAudioTrack = false,
+                                        forceStereoRouteAssist = false,
+                                        directAlsaPcmDevice = null,
+                                        recordUnprocessed = recordUnprocessed,
+                                        processing = processing.forBackend(selectedBackend)
+                                    )
                                 )
-                            }
-                        }
-                        startOrRequestPlayback(
-                            QueuePlaybackRequest(
-                                items = queue,
-                                sameFileDelayMillis = sameFileDelayMillis ?: 0L,
-                                differentFileDelayMillis = differentFileDelayMillis ?: 0L,
-                                useAaudioExclusive = useAaudioExclusive,
-                                useDirectAlsa = useDirectAlsa,
-                                useDirectAlsaInitHijack = useDirectAlsaInitHijack,
-                                useLowLatencyAudioTrack = false,
-                                forceStereoRouteAssist = false,
-                                directAlsaPcmDevice = null,
-                                recordUnprocessed = recordUnprocessed,
-                                processing = processing.forBackend(selectedBackend)
+                            },
+                            enabled = canPlay
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
                             )
-                        )
-                    },
-                    enabled = canPlay
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = if (recordUnprocessed) "Play + record" else "Play")
-                }
-
-                FilledTonalButton(
-                    onClick = { player.stop() },
-                    enabled = isPlaying
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Stop,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = "Stop")
-                }
-
-                PlaybackStatusText(
-                    state = playbackState,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Queue (${items.count { it.isPlaybackEnabled }}/${items.size})",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleSmall
-                )
-                val selectionState = when {
-                    items.isEmpty() || items.none { it.isPlaybackEnabled } -> ToggleableState.Off
-                    items.all { it.isPlaybackEnabled } -> ToggleableState.On
-                    else -> ToggleableState.Indeterminate
-                }
-                TriStateCheckbox(
-                    state = selectionState,
-                    onClick = {
-                        val enableAll = selectionState != ToggleableState.On
-                        items.indices.forEach { index ->
-                            val item = items[index]
-                            items[index] = item.copy(isPlaybackEnabled = enableAll)
-                            context.setPersistedPlaybackEnabled(item.localPath, enableAll)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = if (recordUnprocessed) "Play + record" else "Play")
                         }
-                    },
-                    enabled = !isPlaying && items.isNotEmpty(),
-                    modifier = Modifier.size(36.dp)
-                )
-                Text(
-                    text = "Select all",
-                    style = MaterialTheme.typography.labelMedium
-                )
+
+                        FilledTonalButton(
+                            onClick = { player.stop() },
+                            enabled = isPlaying
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Stop,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = "Stop")
+                        }
+
+                        PlaybackStatusText(
+                            state = playbackState,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Queue (${items.count { it.isPlaybackEnabled }}/${items.size})",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        val selectionState = when {
+                            items.isEmpty() || items.none { it.isPlaybackEnabled } -> ToggleableState.Off
+                            items.all { it.isPlaybackEnabled } -> ToggleableState.On
+                            else -> ToggleableState.Indeterminate
+                        }
+                        TriStateCheckbox(
+                            state = selectionState,
+                            onClick = {
+                                val enableAll = selectionState != ToggleableState.On
+                                items.indices.forEach { index ->
+                                    val item = items[index]
+                                    items[index] = item.copy(isPlaybackEnabled = enableAll)
+                                    context.setPersistedPlaybackEnabled(item.localPath, enableAll)
+                                }
+                            },
+                            enabled = !isPlaying && items.isNotEmpty(),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = "Select all",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
             }
 
             if (items.isEmpty()) {
-                EmptyListSurface(modifier = Modifier.weight(1f))
+                item(key = "empty-queue") {
+                    EmptyListSurface(modifier = Modifier.height(120.dp))
+                }
             } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    itemsIndexed(
-                        items = items,
-                        key = { _, item -> item.id }
-                    ) { index, item ->
-                        val currentUri = when (val state = playbackState) {
-                            PlaybackUiState.Idle -> null
-                            is PlaybackUiState.Playing -> state.currentUri
-                            is PlaybackUiState.Waiting -> state.currentUri
-                        }
-                        val isCurrent = currentUri == item.uri
-                        WavItemRow(
-                            index = index,
-                            item = item,
-                            isCurrent = isCurrent,
-                            enabled = !isPlaying,
-                            onRepeatChange = { newValue ->
-                                items[index] = item.copy(repeatText = sanitizeRepeatInput(newValue))
-                            },
-                            onPlaybackEnabledChange = { isPlaybackEnabled ->
-                                items[index] = item.copy(isPlaybackEnabled = isPlaybackEnabled)
-                                context.setPersistedPlaybackEnabled(
-                                    item.localPath,
-                                    isPlaybackEnabled
-                                )
-                            },
-                            onDelete = {
-                                val removedItem = items.removeAt(index)
-                                deleteLocalFileIfOwned(removedItem)
-                            }
-                        )
+                itemsIndexed(
+                    items = items,
+                    key = { _, item -> item.id }
+                ) { index, item ->
+                    val currentUri = when (val state = playbackState) {
+                        PlaybackUiState.Idle -> null
+                        is PlaybackUiState.Playing -> state.currentUri
+                        is PlaybackUiState.Waiting -> state.currentUri
                     }
+                    val isCurrent = currentUri == item.uri
+                    WavItemRow(
+                        index = index,
+                        item = item,
+                        isCurrent = isCurrent,
+                        enabled = !isPlaying,
+                        onRepeatChange = { newValue ->
+                            items[index] = item.copy(repeatText = sanitizeRepeatInput(newValue))
+                        },
+                        onPlaybackEnabledChange = { isPlaybackEnabled ->
+                            items[index] = item.copy(isPlaybackEnabled = isPlaybackEnabled)
+                            context.setPersistedPlaybackEnabled(
+                                item.localPath,
+                                isPlaybackEnabled
+                            )
+                        },
+                        onDelete = {
+                            val removedItem = items.removeAt(index)
+                            deleteLocalFileIfOwned(removedItem)
+                        }
+                    )
                 }
             }
         }
