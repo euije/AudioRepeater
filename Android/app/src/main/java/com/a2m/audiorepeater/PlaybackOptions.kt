@@ -82,15 +82,25 @@ internal data class PlaybackProcessing(
     val effects: PlaybackEffects = PlaybackEffects(),
     val location: PlaybackLocation = PlaybackLocation.DEFAULT,
     val usage: Int = 1, // AudioAttributes.USAGE_MEDIA
-    val contentType: Int = 2 // AudioAttributes.CONTENT_TYPE_MUSIC
+    val contentType: Int = 2, // AudioAttributes.CONTENT_TYPE_MUSIC
+    val audioIo: AudioIoSettings = AudioIoSettings()
 ) : Serializable {
     fun forBackend(backend: PlaybackBackend): PlaybackProcessing =
-        if (backend == PlaybackBackend.AUDIO_TRACK) this else PlaybackProcessing()
+        if (backend == PlaybackBackend.AUDIO_TRACK) this else PlaybackProcessing(audioIo=audioIo)
 
     fun validateFor(backend: PlaybackBackend) {
         effects.validate()
-        require(backend == PlaybackBackend.AUDIO_TRACK || this == PlaybackProcessing()) {
+        require(backend == PlaybackBackend.AUDIO_TRACK || copy(audioIo=AudioIoSettings()) == PlaybackProcessing()) {
             "Playback effects and output selection require AudioTrack."
+        }
+        require(audioIo.speaker == PhysicalSide.DEFAULT || location == PlaybackLocation.DEFAULT) {
+            "Physical speaker selection uses MODE_NORMAL, not the communication receiver route."
+        }
+        require(audioIo.speaker == PhysicalSide.DEFAULT || backend == PlaybackBackend.ALSA_ROOT) {
+            "Independent physical speaker selection currently requires ALSA(root)."
+        }
+        require(backend != PlaybackBackend.ALSA_INIT || audioIo == AudioIoSettings()) {
+            "Physical audio selection is not implemented for ALSA(init). Use ALSA(root)."
         }
     }
 }

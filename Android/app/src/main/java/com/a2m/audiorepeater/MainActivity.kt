@@ -1,5 +1,7 @@
 package com.a2m.audiorepeater
 
+import org.json.JSONObject
+
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -446,10 +448,12 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
                 Checkbox(checked = recordUnprocessed, onCheckedChange = { recordUnprocessed = it },
                     enabled = !isPlaying, modifier = Modifier.size(36.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Record microphone (UNPROCESSED)", style = MaterialTheme.typography.bodySmall)
+                    Text("Record microphone", style = MaterialTheme.typography.bodySmall)
                     RecordingStatusText(state = recordingState)
                 }
             }
+            PhysicalAudioControls(processing.audioIo, { processing = processing.copy(audioIo=it) },
+                selectedBackend, rootAvailable, !isPlaying, recordUnprocessed)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1889,7 +1893,8 @@ private class AudioQueuePlayer(
     private var currentRootAlsaCleanupThread: Thread? = null
 
     @Volatile
-    private var currentMicRecorder: UnprocessedMicRecorder? = null
+    private var currentMicRecorder: MicrophoneRecorder? = null
+    private var activePhysicalSpeaker: PhysicalSpeakerSession? = null
 
     @Volatile
     private var initHijackShell: InitHijackSession? = null
@@ -2006,26 +2011,29 @@ private class AudioQueuePlayer(
                 "diffDelay=$differentFileDelayMillis requestedPath=$requestedPath " +
                 "recordUnprocessed=$recordUnprocessed"
         )
-        var sessionRecorder: UnprocessedMicRecorder? = null
+        var sessionRecorder: MicrophoneRecorder? = null
         try {
             val backend = PlaybackBackend.fromLegacy(useDirectAlsa, useDirectAlsaInitHijack, useAaudioExclusive)
             processing.validateFor(backend)
             if (useDirectAlsa) check(hasRootAccess()) { "Grant root access to the app to use ALSA(root)." }
             if (useDirectAlsaInitHijack) check(deviceSupportsInitAlsa()) { "ALSA(init) does not support this device and build." }
             activeProcessing = processing
+            if (processing.audioIo.speaker != PhysicalSide.DEFAULT) {
+                activePhysicalSpeaker = PhysicalSpeakerSession(processing.audioIo.speaker)
+            }
             Log.i(LOG_TAG, "A2M_PLAYBACK_SETTINGS backend=${backend.name} processing=${debugProcessingJson(processing)}")
             if (backend == PlaybackBackend.AUDIO_TRACK) {
                 activeRouting = PlaybackRouting(context, processing.location).also { it.apply() }
             }
             if (stopped) return
             if (recordUnprocessed) {
-                val recorder = UnprocessedMicRecorder.create(context)
+                val recorder = createMicrophoneRecorder(context, processing.audioIo)
                 recorder.start()
                 sessionRecorder = recorder
                 currentMicRecorder = recorder
                 Log.i(
                     LOG_TAG,
-                    "micRecording start requestedSource=UNPROCESSED(9) " +
+                    "micRecording start requestedSource=${recorder.requestedSourceLabel} " +
                         "actualSource=${recorder.actualAudioSource} " +
                         "platformSupport=${recorder.platformReportsUnprocessedSupport} " +
                         "sampleRate=${recorder.sampleRate} channels=${recorder.channelCount} " +
@@ -2042,6 +2050,7 @@ private class AudioQueuePlayer(
             } else {
                 postRecordingState(RecordingUiState.Idle, runId)
             }
+            activePhysicalSpeaker?.apply()
             if (useDirectAlsaInitHijack) {
                 playInitHijackQueue(
                     runId = runId,
@@ -2162,13 +2171,21 @@ private class AudioQueuePlayer(
                     .onSuccess { result ->
                         Log.i(
                             LOG_TAG,
-                            "micRecording complete requestedSource=UNPROCESSED(9) " +
+                            "micRecording complete requestedSource=${recorder.requestedSourceLabel} " +
                                 "actualSource=${result.audioSource} " +
                                 "platformSupport=${result.platformReportsUnprocessedSupport} " +
                                 "sampleRate=${result.sampleRate} channels=${result.channelCount} " +
                                 "dataBytes=${result.dataBytes} durationMs=${result.durationMillis} " +
                                 "file=${result.file.absolutePath}"
                         )
+                        val proof = JSONObject().put("backend",result.backend).put("side",result.physicalSide)
+                            .put("microphone_id",result.microphoneId).put("capture_channels",result.captureChannels)
+                            .put("selected_channel",result.selectedChannel).put("sample_rate",result.sampleRate)
+                            .put("speaker",processing.audioIo.speaker.name).put("file",result.file.absolutePath)
+                            .put("restored",true).put("profile_id",physicalAudioProfile()?.id ?: JSONObject.NULL)
+                            .put("mapping_evidence",result.mappingEvidence)
+                        File(result.file.path+".capture.json").writeText(proof.toString(2))
+                        Log.i(LOG_TAG,"A2M_MIC_CAPTURE " + proof.toString())
                         postRecordingState(
                             RecordingUiState.Completed(
                                 filePath = result.file.absolutePath,
@@ -2192,6 +2209,13 @@ private class AudioQueuePlayer(
             }
             activeRouting?.close()
             activeRouting = null
+            runCatching { activePhysicalSpeaker?.close()
+                if(activePhysicalSpeaker != null) Log.i(LOG_TAG,"A2M_PHYSICAL_SPEAKER_RESTORED true")
+            }.onFailure { exception ->
+                Log.e(LOG_TAG,"Physical speaker restoration failed",exception)
+                postError("Physical speaker restoration failed: ${exception.message}",runId)
+            }
+            activePhysicalSpeaker = null
             activeProcessing = PlaybackProcessing()
             Log.i(LOG_TAG, "playQueue finish stopped=$stopped")
             stopped = true
@@ -2466,6 +2490,7 @@ private class AudioQueuePlayer(
         directAlsaPcmDevice: Int?
     ) {
         var profile = RootAlsaProfile.current(directAlsaPcmDevice)
+        activePhysicalSpeaker?.let { profile = it.patch(profile) }
         if (profile.usesMmap) {
             require(wavSpec.sampleRate == 48000 && wavSpec.channelCount in 1..2) {
                 "Pixel 10 ALSA mmap requires 48 kHz mono or stereo integer PCM"

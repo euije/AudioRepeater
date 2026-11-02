@@ -125,6 +125,47 @@ internal fun PlaybackProcessingControls(
 }
 
 @Composable
+internal fun PhysicalAudioControls(
+    value: AudioIoSettings, onChange: (AudioIoSettings) -> Unit,
+    backend: PlaybackBackend, rootAvailable: Boolean, enabled: Boolean, recordingEnabled: Boolean
+) {
+    val profile = remember { physicalAudioProfile() }
+    SettingsDivider("Physical speaker")
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup()) {
+        PhysicalSide.entries.forEach { side ->
+            PlaybackRadio(side.label, value.speaker == side,
+                enabled && (side == PhysicalSide.DEFAULT || (rootAvailable && profile != null && backend == PlaybackBackend.ALSA_ROOT))) {
+                onChange(value.copy(speaker=side))
+            }
+        }
+    }
+    Text(if(profile == null) "Top/bottom channel mapping is not qualified for this device."
+         else "Top/bottom speaker: ALSA(root). Channel mapping: " + profile.id,
+         style=MaterialTheme.typography.labelSmall)
+    SettingsDivider("Microphone input")
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup()) {
+        MicrophoneBackend.entries.forEach { mic ->
+            PlaybackRadio(mic.label, value.microphoneBackend == mic,
+                enabled && recordingEnabled && (mic == MicrophoneBackend.ANDROID_API || (rootAvailable && profile != null))) {
+                onChange(value.copy(microphoneBackend=mic,
+                    microphone=if(mic == MicrophoneBackend.ALSA_ROOT && value.microphone == PhysicalSide.DEFAULT) PhysicalSide.BOTTOM else value.microphone))
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup()) {
+        PhysicalSide.entries.forEach { side ->
+            PlaybackRadio(side.label, value.microphone == side,
+                enabled && recordingEnabled && (side == PhysicalSide.DEFAULT && value.microphoneBackend == MicrophoneBackend.ANDROID_API ||
+                    side != PhysicalSide.DEFAULT && profile != null)) {
+                onChange(value.copy(microphone=side))
+            }
+        }
+    }
+    if(profile != null) Text("Bottom: " + profile.bottomMic + " · Top: " + profile.topMic +
+        ". Only the selected direct channel is saved.",style=MaterialTheme.typography.labelSmall)
+}
+
+@Composable
 private fun EqualizerSettingsDialog(value: PlaybackEffects, onDismiss: () -> Unit, onApply: (PlaybackEffects) -> Unit) {
     var capabilities by remember { mutableStateOf<EqualizerCapabilities?>(null) }
     var error by remember { mutableStateOf<String?>(null) }

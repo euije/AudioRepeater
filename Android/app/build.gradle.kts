@@ -75,6 +75,26 @@ val buildPixel10MmapHelper by tasks.registering(Exec::class) {
 }
 tasks.configureEach { if (name == "preBuild") dependsOn(buildPixel10MmapHelper) }
 
+val micCaptureAssets = layout.buildDirectory.dir("generated/micCaptureAssets")
+val micCaptureBinary = micCaptureAssets.map { it.file("mic_capture/arm64-v8a/capture") }
+android.sourceSets.getByName("main").assets.srcDir(micCaptureAssets)
+val buildMicCaptureHelper by tasks.registering(Exec::class) {
+    val source = file("src/main/cpp/mic_capture.c")
+    val header = file("src/main/cpp/pixel10_mmap/tinyalsa_abi.h")
+    inputs.files(source,header); outputs.file(micCaptureBinary)
+    doFirst {
+        val ndk = androidComponents.sdkComponents.ndkDirectory.get().asFile
+        val os = System.getProperty("os.name").lowercase()
+        val host = if(os.contains("windows")) "windows-x86_64" else if(os.contains("mac")) "darwin-x86_64" else "linux-x86_64"
+        val compiler = ndk.resolve("toolchains/llvm/prebuilt/$host/bin/clang"+if(os.contains("windows")) ".exe" else "")
+        val output = micCaptureBinary.get().asFile
+        output.parentFile.mkdirs()
+        commandLine(compiler.absolutePath,"--target=aarch64-linux-android28","-O2","-fPIE","-pie",
+            "-Wl,-z,max-page-size=16384",source.absolutePath,"-ldl","-o",output.absolutePath)
+    }
+}
+tasks.configureEach { if(name == "preBuild") dependsOn(buildMicCaptureHelper) }
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

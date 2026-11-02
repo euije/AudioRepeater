@@ -28,7 +28,8 @@ internal fun parseDebugProcessing(value: String?): PlaybackProcessing {
             } }
         ),
         location = PlaybackLocation.valueOf(json.getString("location")),
-        usage = json.getInt("usage"), contentType = json.getInt("contentType")
+        usage = json.getInt("usage"), contentType = json.getInt("contentType"),
+        audioIo = parseAudioIo(json.optJSONObject("audioIo"))
     )
     require(processing.usage in listOf(1, 2, 3, 4, 5, 6, 11, 12, 13, 14, 16))
     require(processing.contentType in 1..4)
@@ -38,6 +39,7 @@ internal fun parseDebugProcessing(value: String?): PlaybackProcessing {
 
 internal fun debugProcessingJson(value: PlaybackProcessing): JSONObject = JSONObject().apply {
     put("location", value.location.name); put("usage", value.usage); put("contentType", value.contentType)
+    if (value.audioIo != AudioIoSettings()) put("audioIo",audioIoJson(value.audioIo))
     put("effects", JSONObject().apply {
         val fx = value.effects
         put("selection", fx.selection.name); put("eqPreset", fx.eqPreset); put("eqLevelsMb", JSONArray(fx.eqLevelsMb))
@@ -57,6 +59,17 @@ internal fun exportPlaybackCapabilities(context: Context) {
         put("sdk", Build.VERSION.SDK_INT); put("fingerprint", Build.FINGERPRINT)
         val root = hasRootAccess()
         put("root", root); put("root_shell", if (root) resolveRootShell() else JSONObject.NULL)
+        val physical = physicalAudioProfile()
+        put("audio_io", JSONObject().apply {
+            put("version",1); put("profile_id",physical?.id ?: JSONObject.NULL)
+            put("speaker_sides",JSONArray(if(root && physical!=null) listOf("DEFAULT","BOTTOM","TOP") else listOf("DEFAULT")))
+            put("microphone_sides",JSONArray(if(physical!=null) listOf("DEFAULT","BOTTOM","TOP") else listOf("DEFAULT")))
+            put("microphone_backends",JSONArray(if(root && physical!=null) listOf("ANDROID_API","ALSA_ROOT") else listOf("ANDROID_API")))
+            put("pair_calibration",root && physical!=null)
+            put("bottom_microphone",physical?.bottomMic ?: JSONObject.NULL)
+            put("top_microphone",physical?.topMic ?: JSONObject.NULL)
+            put("reason",if(physical==null) "No verified physical channel mapping for this device" else "")
+        })
         put("init_supported", deviceSupportsInitAlsa())
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         put("volume", audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))

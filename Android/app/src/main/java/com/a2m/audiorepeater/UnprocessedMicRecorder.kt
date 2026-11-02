@@ -24,18 +24,31 @@ internal data class MicRecordingResult(
     val sampleRate: Int,
     val channelCount: Int,
     val audioSource: Int,
-    val platformReportsUnprocessedSupport: Boolean?
+    val platformReportsUnprocessedSupport: Boolean?,
+    val backend: String = "ANDROID_API",
+    val physicalSide: String = "DEFAULT",
+    val microphoneId: String = "",
+    val captureChannels: Int = 1,
+    val selectedChannel: Int = 0,
+    val mappingEvidence: String = "DEFAULT"
 )
 
 /** Requests Android's UNPROCESSED microphone source and writes the captured PCM to WAV. */
 internal class UnprocessedMicRecorder private constructor(
     private val audioRecord: AudioRecord,
-    val outputFile: File,
-    val sampleRate: Int,
-    val channelCount: Int,
-    val platformReportsUnprocessedSupport: Boolean?,
-    private val bufferSize: Int
-) {
+    override val outputFile: File,
+    override val sampleRate: Int,
+    override val channelCount: Int,
+    override val platformReportsUnprocessedSupport: Boolean?,
+    private val bufferSize: Int,
+    private val side: PhysicalSide,
+    private val captureChannels: Int
+) : MicrophoneRecorder {
+    override val requestedSourceLabel = "UNPROCESSED(9)"
+    private var selectedChannel = 0
+    private var microphoneId = ""
+    private var mappingEvidence = "DEFAULT"
+    private var routedDeviceId: Int? = null
     private val bytesWritten = AtomicLong(0L)
     private val workerFailure = AtomicReference<Throwable?>(null)
     private val startedAtMillis = SystemClock.elapsedRealtime()
@@ -48,10 +61,10 @@ internal class UnprocessedMicRecorder private constructor(
 
     private lateinit var writerThread: Thread
 
-    val actualAudioSource: Int
+    override val actualAudioSource: Int
         get() = audioRecord.audioSource
 
-    fun start() {
+    override fun start() {
         FileOutputStream(outputFile).use { output ->
             output.writePcm16WavHeader(
                 sampleRate = sampleRate,
@@ -65,6 +78,16 @@ internal class UnprocessedMicRecorder private constructor(
             check(audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "UNPROCESSED AudioRecord did not enter the recording state"
             }
+            check(audioRecord.channelCount == captureChannels) { "Microphone capture channel count changed" }
+            if (side != PhysicalSide.DEFAULT) {
+                val warmup = ByteArray(captureChannels*2*480)
+                check(audioRecord.read(warmup,0,warmup.size,AudioRecord.READ_BLOCKING)>0) { "Microphone warm-up failed" }
+                val mapped = microphoneChannel(audioRecord.activeMicrophones, side, captureChannels)
+                microphoneId = mapped.id
+                selectedChannel = mapped.channel
+                mappingEvidence = mapped.evidence
+                routedDeviceId = audioRecord.routedDevice?.id
+            }
         } catch (exception: Throwable) {
             runCatching { audioRecord.release() }
             runCatching { outputFile.delete() }
@@ -74,6 +97,8 @@ internal class UnprocessedMicRecorder private constructor(
         writerThread = Thread(
             {
                 val buffer = ByteArray(bufferSize)
+                val selected = ByteArray(bufferSize / captureChannels)
+                var lastRouteCheck = SystemClock.elapsedRealtime()
                 try {
                     FileOutputStream(outputFile, true).use { output ->
                         while (!stopRequested) {
@@ -85,8 +110,28 @@ internal class UnprocessedMicRecorder private constructor(
                             )
                             when {
                                 read > 0 -> {
-                                    output.write(buffer, 0, read)
-                                    bytesWritten.addAndGet(read.toLong())
+                                    check(read % (captureChannels * 2) == 0) { "Incomplete microphone PCM frame" }
+                                    if (side != PhysicalSide.DEFAULT && SystemClock.elapsedRealtime()-lastRouteCheck > 1000) {
+                                        check(audioRecord.routedDevice?.id == routedDeviceId) { "Microphone input device changed during capture" }
+                                        if(mappingEvidence == "ANDROID_ACTIVE_MICROPHONES") {
+                                            val mapped=microphoneChannel(audioRecord.activeMicrophones,side,captureChannels)
+                                            check(mapped.id==microphoneId && mapped.channel==selectedChannel) { "Physical microphone changed during capture" }
+                                        }
+                                        lastRouteCheck = SystemClock.elapsedRealtime()
+                                    }
+                                    if (captureChannels == 1) {
+                                        output.write(buffer, 0, read)
+                                        bytesWritten.addAndGet(read.toLong())
+                                    } else {
+                                        val frames = read / (captureChannels * 2)
+                                        for (frame in 0 until frames) {
+                                            val source = (frame*captureChannels+selectedChannel)*2
+                                            selected[frame*2] = buffer[source]
+                                            selected[frame*2+1] = buffer[source+1]
+                                        }
+                                        output.write(selected,0,frames*2)
+                                        bytesWritten.addAndGet(frames*2L)
+                                    }
                                 }
                                 stopRequested -> Unit
                                 else -> error("UNPROCESSED AudioRecord read failed: $read")
@@ -101,7 +146,7 @@ internal class UnprocessedMicRecorder private constructor(
         ).apply { start() }
     }
 
-    fun requestStop() {
+    override fun requestStop() {
         stopRequested = true
         runCatching {
             if (audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
@@ -111,7 +156,7 @@ internal class UnprocessedMicRecorder private constructor(
     }
 
     @Synchronized
-    fun finish(): MicRecordingResult {
+    override fun finish(): MicRecordingResult {
         completedResult?.let { result -> return result }
 
         requestStop()
@@ -147,29 +192,38 @@ internal class UnprocessedMicRecorder private constructor(
             sampleRate = sampleRate,
             channelCount = channelCount,
             audioSource = finalAudioSource,
-            platformReportsUnprocessedSupport = platformReportsUnprocessedSupport
+            platformReportsUnprocessedSupport = platformReportsUnprocessedSupport,
+            physicalSide = side.name,
+            microphoneId = microphoneId,
+            captureChannels = captureChannels,
+            selectedChannel = selectedChannel,
+            mappingEvidence = mappingEvidence
         ).also { result -> completedResult = result }
     }
 
     companion object {
-        fun create(context: Context): UnprocessedMicRecorder {
+        fun create(context: Context, side: PhysicalSide = PhysicalSide.DEFAULT): UnprocessedMicRecorder {
             if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 throw SecurityException("Microphone permission is required to record audio.")
             }
+            val captureChannels = if (side == PhysicalSide.DEFAULT) 1 else requirePhysicalAudioProfile().captureChannels
             val minBufferSize = AudioRecord.getMinBufferSize(
                 RECORDING_SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
+                if (captureChannels == 1) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
             check(minBufferSize > 0) {
                 "Invalid AudioRecord minimum buffer size: $minBufferSize"
             }
-            val bufferSize = maxOf(minBufferSize * 2, RECORDING_SAMPLE_RATE / 5 * 2)
+            val frameSize = captureChannels*2
+            val requestedBuffer = maxOf(minBufferSize * 2, RECORDING_SAMPLE_RATE / 5 * frameSize)
+            val bufferSize = ((requestedBuffer+frameSize-1)/frameSize)*frameSize
             val audioFormat = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(RECORDING_SAMPLE_RATE)
-                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .apply { if (captureChannels == 1) setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                         else setChannelIndexMask((1 shl captureChannels)-1) }
                 .build()
             val audioRecord = AudioRecord.Builder()
                 .setAudioSource(MediaRecorder.AudioSource.UNPROCESSED)
@@ -216,7 +270,9 @@ internal class UnprocessedMicRecorder private constructor(
                 sampleRate = RECORDING_SAMPLE_RATE,
                 channelCount = RECORDING_CHANNEL_COUNT,
                 platformReportsUnprocessedSupport = supportProperty,
-                bufferSize = bufferSize
+                bufferSize = bufferSize,
+                side = side,
+                captureChannels = captureChannels
             )
         }
     }

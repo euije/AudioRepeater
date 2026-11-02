@@ -1,0 +1,125 @@
+package com.a2m.audiorepeater
+
+import android.content.Context
+import android.os.Environment
+import android.os.SystemClock
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+internal interface MicrophoneRecorder {
+    val outputFile: File
+    val sampleRate: Int
+    val channelCount: Int
+    val actualAudioSource: Int
+    val platformReportsUnprocessedSupport: Boolean?
+    val requestedSourceLabel: String
+    fun start()
+    fun requestStop()
+    fun finish(): MicRecordingResult
+}
+
+internal fun createMicrophoneRecorder(context: Context, settings: AudioIoSettings): MicrophoneRecorder =
+    when (settings.microphoneBackend) {
+        MicrophoneBackend.ANDROID_API -> UnprocessedMicRecorder.create(context, settings.microphone)
+        MicrophoneBackend.ALSA_ROOT -> AlsaMicRecorder(context, settings.microphone)
+    }
+
+internal class AlsaMicRecorder(private val context: Context, private val side: PhysicalSide) : MicrophoneRecorder {
+    private val profile = requirePhysicalAudioProfile()
+    private val lease = AudioMixerLease(profile)
+    private val directory = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC),
+        "AudioRepeater/recordings").apply { mkdirs() }
+    override val outputFile = File(directory, "audiorepeater_alsa_" + UUID.randomUUID() + ".wav")
+    private val stopFile = File(outputFile.path + ".stop")
+    private val readyFile = File(outputFile.path + ".ready")
+    private val logFile = File(outputFile.path + ".log")
+    private var process: Process? = null
+    private var helper = ""
+    private var started = 0L
+    private var completed: MicRecordingResult? = null
+    override val sampleRate = 48000
+    override val channelCount = 1
+    override val actualAudioSource = -1
+    override val requestedSourceLabel = "ALSA_NATIVE"
+    override val platformReportsUnprocessedSupport: Boolean? = null
+
+    override fun start() {
+        require(side != PhysicalSide.DEFAULT) { "ALSA microphone requires Top or Bottom." }
+        check(hasRootAccess()) { "ALSA microphone requires existing root access." }
+        val status = "/proc/asound/card" + profile.captureCard + "/pcm" + profile.capturePcm + "c/sub0/status"
+        check(audioRoot("cat " + ioQuote(status)).trim() == "closed") { "Selected microphone PCM is in use." }
+        val asset = File(context.filesDir, "a2m_mic_capture")
+        context.assets.open("mic_capture/arm64-v8a/capture").use { input ->
+            asset.outputStream().use { input.copyTo(it) }
+        }
+        helper = "/data/local/tmp/a2m_mic_capture_" + android.os.Process.myUid()
+        audioRoot("cp " + ioQuote(asset.path) + " " + ioQuote(helper) + " && chmod 700 " + ioQuote(helper))
+        outputFile.writeBytes(ByteArray(44))
+        started = SystemClock.elapsedRealtime()
+        try {
+            lease.applyXml("unprocessed-three-mic", "audio-record")
+            val restore=File(outputFile.path+".restore.sh").apply {
+                writeText("#!/system/bin/sh\nset -e\n"+lease.restoreCommand()+"\n")
+            }
+            val command = listOf(helper, outputFile.path, stopFile.path, readyFile.path,
+                profile.captureCard.toString(), profile.capturePcm.toString(),
+                profile.captureChannels.toString(), profile.channel(side).toString(),
+                android.os.Process.myPid().toString()).joinToString(" ") { ioQuote(it) }
+            process = ProcessBuilder(resolveRootShell(), "-c",
+                "trap " + ioQuote("/system/bin/sh "+ioQuote(restore.path)) + " EXIT; " + command)
+                .redirectErrorStream(true).redirectOutput(logFile).start()
+            val deadline = SystemClock.elapsedRealtime() + 8000
+            while (!readyFile.exists() && process!!.isAlive && SystemClock.elapsedRealtime() < deadline) Thread.sleep(25)
+            check(readyFile.exists() && process!!.isAlive) { "ALSA microphone did not start: " + logFile.readText().takeLast(1600) }
+        } catch (e: Throwable) {
+            runCatching { finish() }.exceptionOrNull()?.let { e.addSuppressed(it) }
+            throw e
+        }
+    }
+
+    override fun requestStop() {
+        stopFile.writeText("stop")
+        if (readyFile.exists()) {
+            val pid = readyFile.readText().trim().toIntOrNull()
+            if (pid != null && pid > 1) runCatching {
+                audioRoot("if [ \"$(readlink /proc/" + pid + "/exe)\" = " + ioQuote(helper) +
+                    " ]; then kill -TERM " + pid + "; fi")
+            }
+        }
+    }
+
+    @Synchronized
+    override fun finish(): MicRecordingResult {
+        completed?.let { return it }
+        var failure: Throwable? = null
+        var restored = false
+        var result: MicRecordingResult? = null
+        try {
+            requestStop()
+            process?.let { p ->
+                check(p.waitFor(8, TimeUnit.SECONDS)) { "ALSA microphone did not stop; inspect owned helper " + readyFile.path }
+                check(p.exitValue() == 0) { "ALSA capture failed: " + logFile.readText().takeLast(1600) }
+            }
+            check(outputFile.length() > 44) { "ALSA microphone recorded no PCM." }
+            val bytes = RandomAccessFile(outputFile, "r").use { wav ->
+                wav.seek(40); Integer.reverseBytes(wav.readInt()).toLong() and 0xffffffffL
+            }
+            check(bytes == outputFile.length()-44 && bytes % 2L == 0L) { "ALSA WAV size mismatch" }
+            result = MicRecordingResult(outputFile, bytes, SystemClock.elapsedRealtime()-started,
+                sampleRate, 1, -1, null, "ALSA_ROOT", side.name, profile.microphoneId(side),
+                profile.captureChannels, profile.channel(side), "VENDOR_PROFILE_ALSA_ROUTE")
+        } catch (e: Throwable) { failure=e }
+        try { lease.close(); restored=true } catch (e: Throwable) { if (failure==null) failure=e else failure.addSuppressed(e) }
+        File(outputFile.path + ".capture.json").writeText(JSONObject().apply {
+            put("backend","ALSA_ROOT");put("side",side.name);put("profile_id",profile.id)
+            put("microphone_id",profile.microphoneId(side));put("capture_channels",profile.captureChannels)
+            put("selected_channel",profile.channel(side));put("sample_rate",sampleRate)
+            put("restored",restored);put("error",failure?.message ?: JSONObject.NULL)
+        }.toString(2))
+        failure?.let { throw it }
+        return checkNotNull(result).also { completed=it }
+    }
+}
