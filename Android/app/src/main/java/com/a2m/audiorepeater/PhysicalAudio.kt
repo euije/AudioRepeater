@@ -11,7 +11,10 @@ import java.io.File
 import java.io.Serializable
 import java.util.concurrent.TimeUnit
 
-internal enum class PhysicalSide(val label: String) { DEFAULT("Default"), BOTTOM("Bottom"), TOP("Top") }
+internal enum class PhysicalSide(val label: String) { DEFAULT("Default"), BOTTOM("Bottom"), TOP("Top"), BOTH("Both mics") }
+
+internal fun microphoneSides(side: PhysicalSide): List<PhysicalSide> =
+    if (side == PhysicalSide.BOTH) listOf(PhysicalSide.BOTTOM, PhysicalSide.TOP) else listOf(side)
 internal enum class MicrophoneBackend(val label: String) { ANDROID_API("Android API"), ALSA_ROOT("ALSA(root)") }
 
 internal data class AudioIoSettings(

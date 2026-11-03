@@ -30,7 +30,9 @@ internal data class MicRecordingResult(
     val microphoneId: String = "",
     val captureChannels: Int = 1,
     val selectedChannel: Int = 0,
-    val mappingEvidence: String = "DEFAULT"
+    val mappingEvidence: String = "DEFAULT",
+    val selectedChannels: List<Int> = listOf(selectedChannel),
+    val microphoneIds: List<String> = listOf(microphoneId)
 )
 
 /** Requests Android's UNPROCESSED microphone source and writes the captured PCM to WAV. */
@@ -46,6 +48,8 @@ internal class UnprocessedMicRecorder private constructor(
 ) : MicrophoneRecorder {
     override val requestedSourceLabel = "UNPROCESSED(9)"
     private var selectedChannel = 0
+    private var selectedChannels = listOf(0)
+    private var microphoneIds = listOf("")
     private var microphoneId = ""
     private var mappingEvidence = "DEFAULT"
     private var routedDeviceId: Int? = null
@@ -82,10 +86,13 @@ internal class UnprocessedMicRecorder private constructor(
             if (side != PhysicalSide.DEFAULT) {
                 val warmup = ByteArray(captureChannels*2*480)
                 check(audioRecord.read(warmup,0,warmup.size,AudioRecord.READ_BLOCKING)>0) { "Microphone warm-up failed" }
-                val mapped = microphoneChannel(audioRecord.activeMicrophones, side, captureChannels)
-                microphoneId = mapped.id
-                selectedChannel = mapped.channel
-                mappingEvidence = mapped.evidence
+                val active=audioRecord.activeMicrophones
+                val mapped = microphoneSides(side).map { microphoneChannel(active,it,captureChannels) }
+                microphoneIds=mapped.map { it.id }
+                selectedChannels=mapped.map { it.channel }
+                microphoneId = microphoneIds.joinToString(",")
+                selectedChannel = selectedChannels.first()
+                mappingEvidence = mapped.map { it.evidence }.distinct().joinToString(",")
                 routedDeviceId = audioRecord.routedDevice?.id
             }
         } catch (exception: Throwable) {
@@ -97,7 +104,7 @@ internal class UnprocessedMicRecorder private constructor(
         writerThread = Thread(
             {
                 val buffer = ByteArray(bufferSize)
-                val selected = ByteArray(bufferSize / captureChannels)
+                val selected = ByteArray(bufferSize / captureChannels * channelCount)
                 var lastRouteCheck = SystemClock.elapsedRealtime()
                 try {
                     FileOutputStream(outputFile, true).use { output ->
@@ -114,8 +121,9 @@ internal class UnprocessedMicRecorder private constructor(
                                     if (side != PhysicalSide.DEFAULT && SystemClock.elapsedRealtime()-lastRouteCheck > 1000) {
                                         check(audioRecord.routedDevice?.id == routedDeviceId) { "Microphone input device changed during capture" }
                                         if(mappingEvidence == "ANDROID_ACTIVE_MICROPHONES") {
-                                            val mapped=microphoneChannel(audioRecord.activeMicrophones,side,captureChannels)
-                                            check(mapped.id==microphoneId && mapped.channel==selectedChannel) { "Physical microphone changed during capture" }
+                                            val active=audioRecord.activeMicrophones
+                                            val mapped=microphoneSides(side).map { microphoneChannel(active,it,captureChannels) }
+                                            check(mapped.map { it.id }==microphoneIds && mapped.map { it.channel }==selectedChannels) { "Physical microphone changed during capture" }
                                         }
                                         lastRouteCheck = SystemClock.elapsedRealtime()
                                     }
@@ -125,12 +133,15 @@ internal class UnprocessedMicRecorder private constructor(
                                     } else {
                                         val frames = read / (captureChannels * 2)
                                         for (frame in 0 until frames) {
-                                            val source = (frame*captureChannels+selectedChannel)*2
-                                            selected[frame*2] = buffer[source]
-                                            selected[frame*2+1] = buffer[source+1]
+                                            for (channel in selectedChannels.indices) {
+                                                val source = (frame*captureChannels+selectedChannels[channel])*2
+                                                val target=(frame*channelCount+channel)*2
+                                                selected[target] = buffer[source]
+                                                selected[target+1] = buffer[source+1]
+                                            }
                                         }
-                                        output.write(selected,0,frames*2)
-                                        bytesWritten.addAndGet(frames*2L)
+                                        output.write(selected,0,frames*channelCount*2)
+                                        bytesWritten.addAndGet(frames*channelCount*2L)
                                     }
                                 }
                                 stopRequested -> Unit
@@ -197,7 +208,9 @@ internal class UnprocessedMicRecorder private constructor(
             microphoneId = microphoneId,
             captureChannels = captureChannels,
             selectedChannel = selectedChannel,
-            mappingEvidence = mappingEvidence
+            mappingEvidence = mappingEvidence,
+            selectedChannels = selectedChannels,
+            microphoneIds = microphoneIds
         ).also { result -> completedResult = result }
     }
 
@@ -268,7 +281,7 @@ internal class UnprocessedMicRecorder private constructor(
                 audioRecord = audioRecord,
                 outputFile = outputFile,
                 sampleRate = RECORDING_SAMPLE_RATE,
-                channelCount = RECORDING_CHANNEL_COUNT,
+                channelCount = if(side == PhysicalSide.BOTH) 2 else RECORDING_CHANNEL_COUNT,
                 platformReportsUnprocessedSupport = supportProperty,
                 bufferSize = bufferSize,
                 side = side,

@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhysicalAudioSettingsTest {
+    @Test fun bothMicrophonesKeepBottomTopOrder() {
+        assertEquals(listOf(PhysicalSide.BOTTOM,PhysicalSide.TOP),microphoneSides(PhysicalSide.BOTH))
+        PlaybackProcessing(audioIo=AudioIoSettings(microphone=PhysicalSide.BOTH)).validateFor(PlaybackBackend.ALSA_ROOT)
+    }
+    @Test fun bothMicrophonesCannotSelectBothSpeakers() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PlaybackProcessing(audioIo=AudioIoSettings(speaker=PhysicalSide.BOTH)).validateFor(PlaybackBackend.ALSA_ROOT)
+        }
+    }
     @Test fun nativePlaybackKeepsIndependentMicrophoneChoice() {
         val io=AudioIoSettings(PhysicalSide.TOP,PhysicalSide.BOTTOM,MicrophoneBackend.ALSA_ROOT)
         val processing=PlaybackProcessing(audioIo=io)

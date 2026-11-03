@@ -132,7 +132,7 @@ internal fun PhysicalAudioControls(
     val profile = remember { physicalAudioProfile() }
     SettingsDivider("Physical speaker")
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup()) {
-        PhysicalSide.entries.forEach { side ->
+        PhysicalSide.entries.filter { it != PhysicalSide.BOTH }.forEach { side ->
             PlaybackRadio(side.label, value.speaker == side,
                 enabled && (side == PhysicalSide.DEFAULT || (rootAvailable && profile != null && backend == PlaybackBackend.ALSA_ROOT))) {
                 onChange(value.copy(speaker=side))
@@ -162,7 +162,7 @@ internal fun PhysicalAudioControls(
         }
     }
     if(profile != null) Text("Bottom: " + profile.bottomMic + " · Top: " + profile.topMic +
-        ". Only the selected direct channel is saved.",style=MaterialTheme.typography.labelSmall)
+        ". Both mics saves synchronous stereo: left=Bottom, right=Top.",style=MaterialTheme.typography.labelSmall)
 }
 
 @Composable

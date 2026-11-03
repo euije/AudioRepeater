@@ -89,6 +89,7 @@ internal data class PlaybackProcessing(
         if (backend == PlaybackBackend.AUDIO_TRACK) this else PlaybackProcessing(audioIo=audioIo)
 
     fun validateFor(backend: PlaybackBackend) {
+        require(audioIo.speaker != PhysicalSide.BOTH) { "Both is a microphone selection; select one physical speaker." }
         effects.validate()
         require(backend == PlaybackBackend.AUDIO_TRACK || copy(audioIo=AudioIoSettings()) == PlaybackProcessing()) {
             "Playback effects and output selection require AudioTrack."

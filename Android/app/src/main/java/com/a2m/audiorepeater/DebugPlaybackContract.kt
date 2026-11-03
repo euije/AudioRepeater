@@ -61,9 +61,10 @@ internal fun exportPlaybackCapabilities(context: Context) {
         put("root", root); put("root_shell", if (root) resolveRootShell() else JSONObject.NULL)
         val physical = physicalAudioProfile()
         put("audio_io", JSONObject().apply {
-            put("version",1); put("profile_id",physical?.id ?: JSONObject.NULL)
+            put("version",2); put("profile_id",physical?.id ?: JSONObject.NULL)
+            put("synchronous_microphones",physical!=null)
             put("speaker_sides",JSONArray(if(root && physical!=null) listOf("DEFAULT","BOTTOM","TOP") else listOf("DEFAULT")))
-            put("microphone_sides",JSONArray(if(physical!=null) listOf("DEFAULT","BOTTOM","TOP") else listOf("DEFAULT")))
+            put("microphone_sides",JSONArray(if(physical!=null) listOf("DEFAULT","BOTTOM","TOP","BOTH") else listOf("DEFAULT")))
             put("microphone_backends",JSONArray(if(root && physical!=null) listOf("ANDROID_API","ALSA_ROOT") else listOf("ANDROID_API")))
             put("pair_calibration",root && physical!=null)
             put("bottom_microphone",physical?.bottomMic ?: JSONObject.NULL)

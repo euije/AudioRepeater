@@ -41,7 +41,9 @@ internal class AlsaMicRecorder(private val context: Context, private val side: P
     private var started = 0L
     private var completed: MicRecordingResult? = null
     override val sampleRate = 48000
-    override val channelCount = 1
+    private val selectedChannels = microphoneSides(side).map { profile.channel(it) }
+    private val microphoneIds = microphoneSides(side).map { profile.microphoneId(it) }
+    override val channelCount = selectedChannels.size
     override val actualAudioSource = -1
     override val requestedSourceLabel = "ALSA_NATIVE"
     override val platformReportsUnprocessedSupport: Boolean? = null
@@ -66,7 +68,7 @@ internal class AlsaMicRecorder(private val context: Context, private val side: P
             }
             val command = listOf(helper, outputFile.path, stopFile.path, readyFile.path,
                 profile.captureCard.toString(), profile.capturePcm.toString(),
-                profile.captureChannels.toString(), profile.channel(side).toString(),
+                profile.captureChannels.toString(), selectedChannels.joinToString(","),
                 android.os.Process.myPid().toString()).joinToString(" ") { ioQuote(it) }
             process = ProcessBuilder(resolveRootShell(), "-c",
                 "trap " + ioQuote("/system/bin/sh "+ioQuote(restore.path)) + " EXIT; " + command)
@@ -107,16 +109,17 @@ internal class AlsaMicRecorder(private val context: Context, private val side: P
             val bytes = RandomAccessFile(outputFile, "r").use { wav ->
                 wav.seek(40); Integer.reverseBytes(wav.readInt()).toLong() and 0xffffffffL
             }
-            check(bytes == outputFile.length()-44 && bytes % 2L == 0L) { "ALSA WAV size mismatch" }
+            check(bytes == outputFile.length()-44 && bytes % (2L*channelCount) == 0L) { "ALSA WAV size mismatch" }
             result = MicRecordingResult(outputFile, bytes, SystemClock.elapsedRealtime()-started,
-                sampleRate, 1, -1, null, "ALSA_ROOT", side.name, profile.microphoneId(side),
-                profile.captureChannels, profile.channel(side), "VENDOR_PROFILE_ALSA_ROUTE")
+                sampleRate, channelCount, -1, null, "ALSA_ROOT", side.name, microphoneIds.joinToString(","),
+                profile.captureChannels, selectedChannels.first(), "VENDOR_PROFILE_ALSA_ROUTE",selectedChannels,microphoneIds)
         } catch (e: Throwable) { failure=e }
         try { lease.close(); restored=true } catch (e: Throwable) { if (failure==null) failure=e else failure.addSuppressed(e) }
         File(outputFile.path + ".capture.json").writeText(JSONObject().apply {
             put("backend","ALSA_ROOT");put("side",side.name);put("profile_id",profile.id)
-            put("microphone_id",profile.microphoneId(side));put("capture_channels",profile.captureChannels)
-            put("selected_channel",profile.channel(side));put("sample_rate",sampleRate)
+            put("microphone_id",microphoneIds.joinToString(","));put("capture_channels",profile.captureChannels)
+            put("selected_channel",selectedChannels.first());put("sample_rate",sampleRate)
+            put("selected_channels",org.json.JSONArray(selectedChannels));put("microphone_ids",org.json.JSONArray(microphoneIds))
             put("restored",restored);put("error",failure?.message ?: JSONObject.NULL)
         }.toString(2))
         failure?.let { throw it }

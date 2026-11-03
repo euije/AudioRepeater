@@ -2185,6 +2185,9 @@ private class AudioQueuePlayer(
                             .put("speaker",processing.audioIo.speaker.name).put("file",result.file.absolutePath)
                             .put("restored",true).put("profile_id",physicalAudioProfile()?.id ?: JSONObject.NULL)
                             .put("mapping_evidence",result.mappingEvidence)
+                            .put("selected_channels",org.json.JSONArray(result.selectedChannels))
+                            .put("microphone_ids",org.json.JSONArray(result.microphoneIds))
+                            .put("output_channels",result.channelCount)
                         File(result.file.path+".capture.json").writeText(proof.toString(2))
                         Log.i(LOG_TAG,"A2M_MIC_CAPTURE " + proof.toString())
                         postRecordingState(
