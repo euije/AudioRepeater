@@ -148,7 +148,7 @@ internal fun PhysicalAudioControls(
             PlaybackRadio(mic.label, value.microphoneBackend == mic,
                 enabled && recordingEnabled && (mic == MicrophoneBackend.ANDROID_API || (rootAvailable && profile != null))) {
                 onChange(value.copy(microphoneBackend=mic,
-                    microphone=if(mic == MicrophoneBackend.ALSA_ROOT && value.microphone == PhysicalSide.DEFAULT) PhysicalSide.BOTTOM else value.microphone))
+                    microphone=if(mic == MicrophoneBackend.ALSA_ROOT && value.microphone == PhysicalSide.DEFAULT || mic==MicrophoneBackend.ANDROID_API && profile!=null && value.microphone !in profile.apiSides) PhysicalSide.BOTTOM else value.microphone))
             }
         }
     }
@@ -156,7 +156,8 @@ internal fun PhysicalAudioControls(
         PhysicalSide.entries.forEach { side ->
             PlaybackRadio(side.label, value.microphone == side,
                 enabled && recordingEnabled && (side == PhysicalSide.DEFAULT && value.microphoneBackend == MicrophoneBackend.ANDROID_API ||
-                    side != PhysicalSide.DEFAULT && profile != null)) {
+                    side != PhysicalSide.DEFAULT && profile != null) &&
+                    (value.microphoneBackend!=MicrophoneBackend.ANDROID_API || profile==null || side in profile.apiSides)) {
                 onChange(value.copy(microphone=side))
             }
         }

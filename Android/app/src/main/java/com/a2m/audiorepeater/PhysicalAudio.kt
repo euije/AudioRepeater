@@ -35,7 +35,21 @@ internal fun parseAudioIo(value: JSONObject?) = if (value == null) AudioIoSettin
 internal data class PhysicalAudioProfile(
     val id: String, val mixer: String, val mixerXml: String,
     val captureCard: Int, val capturePcm: Int, val captureChannels: Int,
-    val bottomMic: String, val topMic: String, val bottomChannel: Int, val topChannel: Int
+    val bottomMic: String, val topMic: String, val bottomChannel: Int, val topChannel: Int,
+    val modernMixer: Boolean = false,
+    val nativePaths: List<String> = listOf("unprocessed-three-mic","audio-record"),
+    val nativeControls: List<Pair<String,String>> = emptyList(),
+    val captureTrigger: Pair<Int,Int>? = null,
+    val capturePeriod: Int = 1024,
+    val apiPaths: List<String> = emptyList(),
+    val apiControls: List<Pair<String,String>> = emptyList(),
+    val apiVerification: List<Pair<String,String>> = emptyList(),
+    val apiCaptureChannels: Int = captureChannels,
+    val apiSides: List<PhysicalSide> = listOf(PhysicalSide.DEFAULT,PhysicalSide.BOTTOM,PhysicalSide.TOP,PhysicalSide.BOTH),
+    val bottomSpeaker: List<Pair<String,String>> = listOf("AMP Enable Switch" to "0","R AMP Enable Switch" to "1"),
+    val topSpeaker: List<Pair<String,String>> = listOf("AMP Enable Switch" to "1","R AMP Enable Switch" to "0"),
+    val extraPlaybackPaths: Map<PhysicalSide,List<String>> = emptyMap(),
+    val extraPlaybackControls: Map<PhysicalSide,List<Pair<String,String>>> = emptyMap()
 ) {
     fun microphoneId(side: PhysicalSide) = when (side) {
         PhysicalSide.BOTTOM -> bottomMic
@@ -48,12 +62,26 @@ internal data class PhysicalAudioProfile(
         else -> error("Select Top or Bottom for the native microphone")
     }
     fun speakerValues(side: PhysicalSide): List<Pair<String,String>> = when (side) {
-        PhysicalSide.TOP -> listOf("AMP Enable Switch" to "1", "R AMP Enable Switch" to "0")
-        PhysicalSide.BOTTOM -> listOf("AMP Enable Switch" to "0", "R AMP Enable Switch" to "1")
+        PhysicalSide.TOP -> topSpeaker
+        PhysicalSide.BOTTOM -> bottomSpeaker
         else -> emptyList()
     }
     fun speakerCommand(side: PhysicalSide) = speakerValues(side).joinToString("\n") { (name,value) ->
-        "${ioQuote(mixer)} -D 0 ${ioQuote(name)} ${ioQuote(value)}"
+        mixerWrite(name,value)
+    }
+    fun mixerRead(name: String) = ioQuote(mixer)+" -D 0 "+(if(modernMixer) "get " else "")+ioQuote(name)
+    fun mixerWrite(name: String,value: String): String {
+        // Lavender's codec driver reverses the EAR gain enum on write; use the
+        // observed readback coordinate for configuration and restoration.
+        val wireValue=if(id=="lavender-physical-io-v1" && name=="EAR PA Gain")
+            mapOf("POS_1P5_DB" to "POS_6_DB","POS_3_DB" to "POS_4P5_DB","POS_4P5_DB" to "POS_3_DB","POS_6_DB" to "POS_1P5_DB").getValue(value) else value
+        val parts=wireValue.split(Regex("\\s+"))
+        // This tinymix build classifies a leading minus as enum text. Its numeric
+        // setter accepts the signed 32-bit bit pattern as an unsigned decimal.
+        val argument=if(parts.all { it.matches(Regex("-?\\d+")) }) parts.mapIndexed { index,part ->
+            if(modernMixer && index==0 && part.startsWith("-")) (part.toInt().toLong() and 0xffffffffL).toString() else part
+        }.joinToString(" ") else ioQuote(wireValue)
+        return ioQuote(mixer)+" -D 0 "+(if(modernMixer) "set " else "")+ioQuote(name)+" "+argument
     }
 }
 
@@ -66,7 +94,7 @@ internal fun physicalAudioProfile(): PhysicalAudioProfile? =
         PhysicalAudioProfile("flame-physical-io-v1", "/data/local/tmp/pixel4_alsa/tinymix",
             "/vendor/etc/mixer_paths_iaxxx_flame.xml", 0, 0, 3,
             "builtin_mic_1", "builtin_mic_3", 2, 0)
-    else null
+    else additionalPhysicalAudioProfile(Build.DEVICE,Build.VERSION.SDK_INT)
 
 internal fun requirePhysicalAudioProfile(): PhysicalAudioProfile =
     physicalAudioProfile() ?: error("Physical top/bottom routing is not qualified for ${Build.DEVICE}. No default route was substituted.")
@@ -90,43 +118,69 @@ internal fun audioRoot(command: String, timeoutSeconds: Long = 10): String {
 
 internal fun mixerSelectedValue(text: String): String {
     val value = text.substringAfter(": ", text).substringBefore(" (").trim()
-    val selected = Regex(">\\s*([^,\\s]+)").find(value)?.groupValues?.get(1)?.trim()
-    return selected ?: value.replace("On", "1").replace("Off", "0")
+    if(Regex(">\\s*Zero Fill(?=\\s|,|$)").containsMatchIn(value))return "Zero Fill"
+    val selected = Regex(if(value.contains(',')) ">\\s*([^,]+)" else ">\\s*([^,\\s]+)").find(value)?.groupValues?.get(1)?.trim()
+    return selected ?: value.replace("On", "1").replace("Off", "0").replace(","," ").trim().replace(Regex("\\s+")," ")
+}
+
+internal fun mixerValuesMatch(actual: String,expected: String): Boolean {
+    val normalized=expected.split(Regex("\\s+")).joinToString(" ") { if(it=="On") "1" else if(it=="Off") "0" else it }
+    if(actual==expected||actual==normalized)return true
+    // Tinyalsa broadcasts a single numeric value to every element of a control.
+    return normalized.matches(Regex("-?\\d+")) && actual.split(Regex("\\s+")).all { it==normalized }
 }
 
 internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Closeable {
     private val before = linkedMapOf<String,String>()
     private val changed = mutableListOf<String>()
-    fun get(name: String) = mixerSelectedValue(audioRoot("${ioQuote(profile.mixer)} -D 0 ${ioQuote(name)}"))
+    private val applied = linkedMapOf<String,String>()
+    fun get(name: String) = mixerSelectedValue(audioRoot(profile.mixerRead(name)))
+    fun remember(name: String) { if(!before.containsKey(name))before[name]=get(name) }
     private fun write(name: String, value: String) {
-        val pieces = value.split(Regex("\\s+"))
-        val argument = if (pieces.all { it.matches(Regex("-?\\d+")) }) pieces.joinToString(" ") else ioQuote(value)
-        audioRoot("${ioQuote(profile.mixer)} -D 0 ${ioQuote(name)} $argument")
+        audioRoot(profile.mixerWrite(name,value))
     }
     fun set(name: String, value: String) {
         if (!before.containsKey(name)) before[name] = get(name)
         if (!changed.contains(name)) changed.add(name)
         write(name, value)
+        applied[name]=value
     }
-    fun applyXml(vararg names: String) {
+    fun xmlValues(vararg names: String): Map<String,String> {
         val paths = readMixerPaths(File(profile.mixerXml))
         val flattened = linkedMapOf<String,String>()
         fun visit(name: String, stack: Set<String>) {
             check(!stack.contains(name)) { "Circular mixer path: $name" }
             val entries = paths[name] ?: error("Missing microphone mixer path: $name")
             entries.forEach { (kind,key,value) ->
-                if (kind == "path") visit(key, stack + name) else flattened[key] = value
+                if (kind == "path") visit(key, stack + name)
+                else if(kind.startsWith("ctl:")) {
+                    val index=kind.substringAfter(':').toInt()
+                    val values=(flattened[key] ?: get(key)).split(Regex("\\s+")).toMutableList()
+                    check(index in values.indices) { "Indexed mixer control differs: $key[$index]" }
+                    values[index]=value;flattened[key]=values.joinToString(" ")
+                } else flattened[key] = value
             }
         }
         names.forEach { visit(it, emptySet()) }
-        flattened.forEach { (name,value) -> set(name,value) }
+        return flattened
+    }
+    fun prepareXml(vararg names: String) { xmlValues(*names).keys.forEach { remember(it) } }
+    fun applyXml(vararg names: String) { xmlValues(*names).forEach { (name,value) -> set(name,value) } }
+    fun verifyConfigured() {
+        if(applied.isEmpty())return
+        val names=applied.keys.toList()
+        val rows=audioRoot(names.joinToString("\n") { profile.mixerRead(it)+" || exit 1" },30).lines()
+        check(rows.size==names.size) { "Incomplete physical route readback" }
+        names.zip(rows).forEach { (name,row) ->
+            val expected=applied.getValue(name)
+            val actual=mixerSelectedValue(row)
+            check(mixerValuesMatch(actual,expected)) { "Physical route readback differs: "+name+" = "+actual }
+        }
     }
     fun snapshotJson() = JSONObject(before as Map<*,*>)
     fun restoreCommand(): String = "failed=0\n" + changed.asReversed().joinToString("\n") { name ->
         val value=before.getValue(name)
-        val parts=value.split(Regex("\\s+"))
-        val argument=if(parts.all { it.matches(Regex("-?\\d+")) }) parts.joinToString(" ") else ioQuote(value)
-        ioQuote(profile.mixer)+" -D 0 "+ioQuote(name)+" "+argument+" || failed=1"
+        profile.mixerWrite(name,value)+" || failed=1"
     } + "\n[ \"\$failed\" -eq 0 ]"
     override fun close() {
         val errors = mutableListOf<String>()
@@ -135,7 +189,7 @@ internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Clos
         runCatching {
             val names=changed.toList()
             val command=names.joinToString("\n") { name ->
-                ioQuote(profile.mixer)+" -D 0 "+ioQuote(name)+" || exit 1"
+                profile.mixerRead(name)+" || exit 1"
             }
             val rows=if(names.isEmpty()) emptyList() else audioRoot(command,30).lines()
             check(rows.size==names.size) { "Incomplete mixer readback" }
@@ -161,7 +215,7 @@ private fun readMixerPaths(file: File): Map<String,List<Triple<String,String,Str
                 if (path == null) { path=name;depth=parser.depth;result[name]=mutableListOf() }
                 else result.getValue(path).add(Triple("path",name,""))
             } else if (parser.eventType == XmlPullParser.START_TAG && parser.name == "ctl" && path != null) {
-                result.getValue(path).add(Triple("ctl",parser.getAttributeValue(null,"name"),
+                result.getValue(path).add(Triple(parser.getAttributeValue(null,"id")?.let { "ctl:"+it } ?: "ctl",parser.getAttributeValue(null,"name"),
                     parser.getAttributeValue(null,"value")))
             } else if (parser.eventType == XmlPullParser.END_TAG && parser.name == "path" && parser.depth == depth) path=null
             parser.next()
@@ -173,19 +227,22 @@ private fun readMixerPaths(file: File): Map<String,List<Triple<String,String,Str
 internal class PhysicalSpeakerSession(private val side: PhysicalSide) : Closeable {
     private val profile = requirePhysicalAudioProfile()
     private val lease = AudioMixerLease(profile)
+    private val selected=linkedMapOf<String,String>()
     init {
         check(hasRootAccess()) { "Physical speaker selection requires existing root access." }
-        profile.speakerValues(side).forEach { (name,_) -> lease.set(name,lease.get(name)) }
+        selected.putAll(lease.xmlValues(*(profile.extraPlaybackPaths[side] ?: emptyList()).toTypedArray()))
+        selected.putAll(profile.extraPlaybackControls[side] ?: emptyList())
+        selected.putAll(profile.speakerValues(side))
+        selected.keys.forEach { lease.remember(it) }
     }
     fun apply() {
-        profile.speakerValues(side).forEach { (name,value) -> lease.set(name,value) }
-        check(profile.speakerValues(side).all { (name,value) -> lease.get(name)==value }) {
-            "Physical speaker readback differs from $side"
-        }
+        selected.forEach { (name,value) -> lease.set(name,value) }
+        lease.verifyConfigured()
         Log.i("AudioRepeater","A2M_PHYSICAL_SPEAKER side=${side.name} profile=${profile.id} verified=true")
     }
     fun patch(profile: RootAlsaProfile) = profile.copy(
-        routeEnableCommand=profile.routeEnableCommand+"\n"+this.profile.speakerCommand(side),
+        routeQueryCommand=if(this.profile.id.startsWith("lavender-") && side==PhysicalSide.TOP) this.profile.mixerRead("INT0_MI2S_RX Audio Mixer MultiMedia5") else profile.routeQueryCommand,
+        routeEnableCommand=profile.routeEnableCommand+"\n"+selected.entries.joinToString("\n") { this.profile.mixerWrite(it.key,it.value) },
         routeDisableCommand=profile.routeDisableCommand+"\n"+lease.restoreCommand())
     override fun close() { lease.close() }
 }
@@ -198,24 +255,25 @@ internal fun microphoneChannel(active: List<MicrophoneInfo>, side: PhysicalSide,
     val microphone=active.singleOrNull { it.description == expected }
     if(microphone != null) {
         val mapping=microphone.channelMapping.filter { it.second == MicrophoneInfo.CHANNEL_MAPPING_DIRECT }
-        check(mapping.size == 1 && mapping[0].first in 0 until channels) {
-            "Requested microphone does not expose one direct PCM channel: $expected"
+        if(mapping.size == 1 && mapping[0].first in 0 until channels) {
+            return PhysicalMicChannel(expected,mapping[0].first,"ANDROID_ACTIVE_MICROPHONES")
         }
-        return PhysicalMicChannel(expected,mapping[0].first,"ANDROID_ACTIVE_MICROPHONES")
     }
     // Android may expose only the logical fallback input when the HAL omits
     // get_active_microphones. Never guess: qualify the raw vendor route live.
-    check(profile.id=="flame-physical-io-v1" && channels==3 && hasRootAccess()) {
+    check(channels==profile.apiCaptureChannels && hasRootAccess()) {
         "Physical microphone mapping unavailable. Actual: ${active.map { it.description }}"
     }
-    val required=listOf("QUAT_TDM_TX_0 Channels" to "Three", "strm8 CH Mask En" to "7",
+    val required=if(profile.id=="flame-physical-io-v1") listOf("QUAT_TDM_TX_0 Channels" to "Three", "strm8 CH Mask En" to "7",
         "strm0 CH Mask En" to "13", "strm0 Phy logical Ch Map" to "35",
-        "Rx0Ch EpGain" to "5", "Rx2Ch EpGain" to "5", "Rx3Ch EpGain" to "5")
+        "Rx0Ch EpGain" to "5", "Rx2Ch EpGain" to "5", "Rx3Ch EpGain" to "5") else profile.apiVerification
+    check(required.isNotEmpty()) { "Physical microphone channel mapping is unavailable" }
     val readback=AudioMixerLease(profile)
     val values=required.associate { (name,_) -> name to readback.get(name) }
     check(required.all { (name,value) -> values[name]==value }) {
         "Android API did not select the qualified unprocessed three-microphone route: $values"
     }
     Log.i("AudioRepeater","A2M_MIC_ROUTE source=VENDOR_PROFILE_LIVE_MIXER microphone=$expected values=$values")
+    check(profile.channel(side)<channels) { "Physical channel is outside the recorded stream" }
     return PhysicalMicChannel(expected,profile.channel(side),"VENDOR_PROFILE_LIVE_MIXER")
 }

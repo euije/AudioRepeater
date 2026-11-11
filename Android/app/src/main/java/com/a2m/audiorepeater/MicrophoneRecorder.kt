@@ -51,8 +51,8 @@ internal class AlsaMicRecorder(private val context: Context, private val side: P
     override fun start() {
         require(side != PhysicalSide.DEFAULT) { "ALSA microphone requires Top or Bottom." }
         check(hasRootAccess()) { "ALSA microphone requires existing root access." }
-        val status = "/proc/asound/card" + profile.captureCard + "/pcm" + profile.capturePcm + "c/sub0/status"
-        check(audioRoot("cat " + ioQuote(status)).trim() == "closed") { "Selected microphone PCM is in use." }
+        verifyIdleAudioPcm(profile.captureCard,profile.capturePcm,"c")
+        profile.captureTrigger?.let { verifyIdleAudioPcm(it.first,it.second,"c") }
         val asset = File(context.filesDir, "a2m_mic_capture")
         context.assets.open("mic_capture/arm64-v8a/capture").use { input ->
             asset.outputStream().use { input.copyTo(it) }
@@ -62,14 +62,19 @@ internal class AlsaMicRecorder(private val context: Context, private val side: P
         outputFile.writeBytes(ByteArray(44))
         started = SystemClock.elapsedRealtime()
         try {
-            lease.applyXml("unprocessed-three-mic", "audio-record")
+            lease.applyXml(*profile.nativePaths.toTypedArray())
+            profile.nativeControls.forEach { (name,value) -> lease.set(name,value) }
+            lease.verifyConfigured()
+            android.util.Log.i("AudioRepeater","A2M_MIC_NATIVE_ROUTE profile=${profile.id} card=${profile.captureCard} pcm=${profile.capturePcm} channels=${profile.captureChannels} period=${profile.capturePeriod} trigger=${profile.captureTrigger} controls=${profile.nativeControls}")
             val restore=File(outputFile.path+".restore.sh").apply {
                 writeText("#!/system/bin/sh\nset -e\n"+lease.restoreCommand()+"\n")
             }
             val command = listOf(helper, outputFile.path, stopFile.path, readyFile.path,
                 profile.captureCard.toString(), profile.capturePcm.toString(),
                 profile.captureChannels.toString(), selectedChannels.joinToString(","),
-                android.os.Process.myPid().toString()).joinToString(" ") { ioQuote(it) }
+                android.os.Process.myPid().toString(),
+                (profile.captureTrigger?.first ?: -1).toString(),
+                (profile.captureTrigger?.second ?: -1).toString(),profile.capturePeriod.toString()).joinToString(" ") { ioQuote(it) }
             process = ProcessBuilder(resolveRootShell(), "-c",
                 "trap " + ioQuote("/system/bin/sh "+ioQuote(restore.path)) + " EXIT; " + command)
                 .redirectErrorStream(true).redirectOutput(logFile).start()
@@ -85,7 +90,7 @@ internal class AlsaMicRecorder(private val context: Context, private val side: P
     override fun requestStop() {
         stopFile.writeText("stop")
         if (readyFile.exists()) {
-            val pid = readyFile.readText().trim().toIntOrNull()
+            val pid = audioRoot("cat "+ioQuote(readyFile.path)).trim().toIntOrNull()
             if (pid != null && pid > 1) runCatching {
                 audioRoot("if [ \"$(readlink /proc/" + pid + "/exe)\" = " + ioQuote(helper) +
                     " ]; then kill -TERM " + pid + "; fi")

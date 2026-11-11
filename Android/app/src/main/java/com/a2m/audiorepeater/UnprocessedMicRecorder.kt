@@ -220,7 +220,9 @@ internal class UnprocessedMicRecorder private constructor(
                 android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 throw SecurityException("Microphone permission is required to record audio.")
             }
-            val captureChannels = if (side == PhysicalSide.DEFAULT) 1 else requirePhysicalAudioProfile().captureChannels
+            val physical=if(side==PhysicalSide.DEFAULT) null else requirePhysicalAudioProfile()
+            check(physical==null || side in physical.apiSides) { "This physical microphone selection requires ALSA(root) on this device." }
+            val captureChannels = physical?.apiCaptureChannels ?: 1
             val minBufferSize = AudioRecord.getMinBufferSize(
                 RECORDING_SAMPLE_RATE,
                 if (captureChannels == 1) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO,

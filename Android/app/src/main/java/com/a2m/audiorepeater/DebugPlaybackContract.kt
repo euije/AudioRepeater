@@ -61,11 +61,18 @@ internal fun exportPlaybackCapabilities(context: Context) {
         put("root", root); put("root_shell", if (root) resolveRootShell() else JSONObject.NULL)
         val physical = physicalAudioProfile()
         put("audio_io", JSONObject().apply {
-            put("version",2); put("profile_id",physical?.id ?: JSONObject.NULL)
+            put("version",3); put("profile_id",physical?.id ?: JSONObject.NULL)
             put("synchronous_microphones",physical!=null)
             put("speaker_sides",JSONArray(if(root && physical!=null) listOf("DEFAULT","BOTTOM","TOP") else listOf("DEFAULT")))
             put("microphone_sides",JSONArray(if(physical!=null) listOf("DEFAULT","BOTTOM","TOP","BOTH") else listOf("DEFAULT")))
             put("microphone_backends",JSONArray(if(root && physical!=null) listOf("ANDROID_API","ALSA_ROOT") else listOf("ANDROID_API")))
+            put("microphone_backend_sides",JSONObject().apply {
+                put("ANDROID_API",JSONArray(physical?.apiSides?.map { it.name } ?: listOf("DEFAULT")))
+                put("ALSA_ROOT",JSONArray(if(root&&physical!=null) listOf("BOTTOM","TOP","BOTH") else emptyList<String>()))
+            })
+            if(physical!=null)put("native_microphone",JSONObject().put("card",physical.captureCard).put("pcm",physical.capturePcm)
+                .put("raw_channels",physical.captureChannels).put("bottom_channel",physical.bottomChannel).put("top_channel",physical.topChannel)
+                .put("period",physical.capturePeriod).put("trigger",physical.captureTrigger?.let { JSONObject().put("card",it.first).put("pcm",it.second) } ?: JSONObject.NULL))
             put("pair_calibration",root && physical!=null)
             put("bottom_microphone",physical?.bottomMic ?: JSONObject.NULL)
             put("top_microphone",physical?.topMic ?: JSONObject.NULL)
@@ -84,7 +91,13 @@ internal fun exportPlaybackCapabilities(context: Context) {
             else -> listOf(1)
         }
         put("alsa_profiles", JSONArray().apply { choices.forEach { id ->
-            runCatching { RootAlsaProfile.current(id) }.onSuccess { p -> put(JSONObject().apply {
+            runCatching {
+                val p=RootAlsaProfile.current(id)
+                if(usesPixel10Mmap(Build.DEVICE,Build.VERSION.SDK_INT)) {
+                    val helper=Pixel10MmapHelper.prepare(context)
+                    p.copy(helperPath=helper.path,helperSha256=helper.sha256)
+                } else p
+            }.onSuccess { p -> put(JSONObject().apply {
                 put("id", id); put("label", p.label); put("pcm", p.pcmDevice)
                 put("period", p.periodSize); put("periods", p.periodCount); put("api", p.apiLabel)
                 put("mixer", p.tinymixPath); put("route_query", p.routeQueryCommand)
