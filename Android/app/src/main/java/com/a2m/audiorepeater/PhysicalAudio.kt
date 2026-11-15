@@ -123,17 +123,35 @@ internal fun mixerSelectedValue(text: String): String {
     return selected ?: value.replace("On", "1").replace("Off", "0").replace(","," ").trim().replace(Regex("\\s+")," ")
 }
 
-internal fun mixerValuesMatch(actual: String,expected: String): Boolean {
+internal fun mixerValuesMatch(actual: String,expected: String,frameLengthAlias: Boolean = false): Boolean {
     val normalized=expected.split(Regex("\\s+")).joinToString(" ") { if(it=="On") "1" else if(it=="Off") "0" else it }
     if(actual==expected||actual==normalized)return true
+    if(frameLengthAlias) {
+        fun samples(value: String) = Regex("(\\d+(?:\\.\\d+)?)K_(\\d+)MS").matchEntire(value)?.let {
+            it.groupValues[1].toBigDecimal().multiply(it.groupValues[2].toBigDecimal())
+        }
+        val wanted=samples(expected)
+        val observed=samples(actual)
+        // IAXXX frame length stores a sample count. Its readback may use a
+        // different rate/duration alias; Format Sr is verified separately.
+        if(wanted!=null&&observed!=null&&wanted.compareTo(observed)==0)return true
+    }
     // Tinyalsa broadcasts a single numeric value to every element of a control.
     return normalized.matches(Regex("-?\\d+")) && actual.split(Regex("\\s+")).all { it==normalized }
+}
+
+internal fun mixerXmlScalarValue(current: String,value: String): String {
+    val values=current.split(Regex("\\s+"))
+    return if(value.matches(Regex("-?\\d+")) && values.size>1 && values.all { it.matches(Regex("-?\\d+")) })
+        (listOf(value)+values.drop(1)).joinToString(" ") else value
 }
 
 internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Closeable {
     private val before = linkedMapOf<String,String>()
     private val changed = mutableListOf<String>()
     private val applied = linkedMapOf<String,String>()
+    private fun matches(name: String,actual: String,expected: String) = mixerValuesMatch(actual,expected,
+        profile.id=="flame-physical-io-v1" && Regex("strm\\d+ Format FrLn").matches(name))
     fun get(name: String) = mixerSelectedValue(audioRoot(profile.mixerRead(name)))
     fun remember(name: String) { if(!before.containsKey(name))before[name]=get(name) }
     private fun write(name: String, value: String) {
@@ -162,6 +180,18 @@ internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Clos
             }
         }
         names.forEach { visit(it, emptySet()) }
+        if(profile.id=="flame-physical-io-v1") {
+            val scalarNames=flattened.filterValues { it.matches(Regex("-?\\d+")) }.keys.toList()
+            if(scalarNames.isNotEmpty()) {
+                val rows=audioRoot(scalarNames.joinToString("\n") { profile.mixerRead(it)+" || exit 1" },30).lines()
+                check(rows.size==scalarNames.size) { "Incomplete XML control snapshot" }
+                scalarNames.zip(rows).forEach { (name,row) ->
+                    // This mixer writes a single numeric XML value to element 0.
+                    // Spell out the untouched elements so verification is exact.
+                    flattened[name]=mixerXmlScalarValue(mixerSelectedValue(row),flattened.getValue(name))
+                }
+            }
+        }
         return flattened
     }
     fun prepareXml(vararg names: String) { xmlValues(*names).keys.forEach { remember(it) } }
@@ -174,7 +204,7 @@ internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Clos
         names.zip(rows).forEach { (name,row) ->
             val expected=applied.getValue(name)
             val actual=mixerSelectedValue(row)
-            check(mixerValuesMatch(actual,expected)) { "Physical route readback differs: "+name+" = "+actual }
+            check(matches(name,actual,expected)) { "Physical route readback differs: "+name+" = "+actual }
         }
     }
     fun snapshotJson() = JSONObject(before as Map<*,*>)
@@ -194,7 +224,7 @@ internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Clos
             val rows=if(names.isEmpty()) emptyList() else audioRoot(command,30).lines()
             check(rows.size==names.size) { "Incomplete mixer readback" }
             names.zip(rows).forEach { (name,row) ->
-                check(mixerSelectedValue(row)==before.getValue(name)) { "$name: readback differs" }
+                check(matches(name,mixerSelectedValue(row),before.getValue(name))) { "$name: readback differs" }
             }
         }.onFailure { errors.add("Verify: ${it.message}") }
         changed.clear()

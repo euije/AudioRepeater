@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhysicalAudioSettingsTest {
+    @Test fun scalarXmlControlsPreserveTheOtherMixerElements() {
+        assertEquals("1 0",mixerXmlScalarValue("0 0","1"))
+        assertEquals("0 1",mixerXmlScalarValue("1 1","0"))
+        assertEquals("3 0 2",mixerXmlScalarValue("1 0 2","3"))
+        assertEquals("1 1",mixerXmlScalarValue("0 0","1 1"))
+        assertEquals("Three",mixerXmlScalarValue("One","Three"))
+        assertFalse(mixerValuesMatch("1 0","1"))
+    }
+    @Test fun iaxxxFrameLengthAliasesRequireTheSameSampleCount() {
+        assertTrue(mixerValuesMatch("24K_20MS","48K_10MS",frameLengthAlias=true))
+        assertTrue(mixerValuesMatch("48K_10MS","24K_20MS",frameLengthAlias=true))
+        assertFalse(mixerValuesMatch("24K_20MS","48K_10MS"))
+        assertFalse(mixerValuesMatch("48K_20MS","48K_10MS",frameLengthAlias=true))
+        assertFalse(mixerValuesMatch("RATE_24K","RATE_48K",frameLengthAlias=true))
+        assertFalse(mixerValuesMatch("invalid","48K_10MS",frameLengthAlias=true))
+    }
     @Test fun modernMixerListsAndMultiwordEnumsKeepTheirValues() {
         assertEquals("0 3 2 -1",mixerSelectedValue("0, 3, 2, -1 (range -1->3)"))
         assertEquals("1 0",mixerSelectedValue("On, Off"))
