@@ -146,16 +146,24 @@ internal fun mixerXmlScalarValue(current: String,value: String): String {
         (listOf(value)+values.drop(1)).joinToString(" ") else value
 }
 
-internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Closeable {
+internal class AudioMixerLease(private val profile: PhysicalAudioProfile,
+    private val root: (String,Long) -> String = { command,seconds -> audioRoot(command,seconds) }) : Closeable {
     private val before = linkedMapOf<String,String>()
     private val changed = mutableListOf<String>()
     private val applied = linkedMapOf<String,String>()
     private fun matches(name: String,actual: String,expected: String) = mixerValuesMatch(actual,expected,
         profile.id=="flame-physical-io-v1" && Regex("strm\\d+ Format FrLn").matches(name))
-    fun get(name: String) = mixerSelectedValue(audioRoot(profile.mixerRead(name)))
+    fun get(name: String) = mixerSelectedValue(root(profile.mixerRead(name),10))
     fun remember(name: String) { if(!before.containsKey(name))before[name]=get(name) }
+    private fun rememberAll(names: Collection<String>) {
+        val missing=names.filterNot { before.containsKey(it) }
+        if(missing.isEmpty())return
+        val rows=root(missing.joinToString("\n") { profile.mixerRead(it)+" || exit 1" },30).lines()
+        check(rows.size==missing.size) { "Incomplete original mixer snapshot" }
+        missing.zip(rows).forEach { (name,row) -> before[name]=mixerSelectedValue(row) }
+    }
     private fun write(name: String, value: String) {
-        audioRoot(profile.mixerWrite(name,value))
+        root(profile.mixerWrite(name,value),10)
     }
     fun set(name: String, value: String) {
         if (!before.containsKey(name)) before[name] = get(name)
@@ -183,7 +191,7 @@ internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Clos
         if(profile.id=="flame-physical-io-v1") {
             val scalarNames=flattened.filterValues { it.matches(Regex("-?\\d+")) }.keys.toList()
             if(scalarNames.isNotEmpty()) {
-                val rows=audioRoot(scalarNames.joinToString("\n") { profile.mixerRead(it)+" || exit 1" },30).lines()
+                val rows=root(scalarNames.joinToString("\n") { profile.mixerRead(it)+" || exit 1" },30).lines()
                 check(rows.size==scalarNames.size) { "Incomplete XML control snapshot" }
                 scalarNames.zip(rows).forEach { (name,row) ->
                     // This mixer writes a single numeric XML value to element 0.
@@ -194,12 +202,19 @@ internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Clos
         }
         return flattened
     }
-    fun prepareXml(vararg names: String) { xmlValues(*names).keys.forEach { remember(it) } }
-    fun applyXml(vararg names: String) { xmlValues(*names).forEach { (name,value) -> set(name,value) } }
+    fun prepareXml(vararg names: String) { rememberAll(xmlValues(*names).keys) }
+    fun applyValues(values: Map<String,String>) {
+        if(values.isEmpty())return
+        rememberAll(values.keys)
+        // Register every potentially changed control before a partial write can fail.
+        values.forEach { (name,value) -> if(!changed.contains(name))changed.add(name);applied[name]=value }
+        root(values.entries.joinToString("\n") { (name,value) -> profile.mixerWrite(name,value)+" || exit 1" },30)
+    }
+    fun applyXml(vararg names: String) { applyValues(xmlValues(*names)) }
     fun verifyConfigured() {
         if(applied.isEmpty())return
         val names=applied.keys.toList()
-        val rows=audioRoot(names.joinToString("\n") { profile.mixerRead(it)+" || exit 1" },30).lines()
+        val rows=root(names.joinToString("\n") { profile.mixerRead(it)+" || exit 1" },30).lines()
         check(rows.size==names.size) { "Incomplete physical route readback" }
         names.zip(rows).forEach { (name,row) ->
             val expected=applied.getValue(name)
@@ -214,14 +229,14 @@ internal class AudioMixerLease(private val profile: PhysicalAudioProfile) : Clos
     } + "\n[ \"\$failed\" -eq 0 ]"
     override fun close() {
         val errors = mutableListOf<String>()
-        runCatching { audioRoot(restoreCommand(), 30) }.onFailure { errors.add("Restore: ${it.message}") }
+        runCatching { root(restoreCommand(), 30) }.onFailure { errors.add("Restore: ${it.message}") }
         // One root process avoids a separate privilege-shell startup per control.
         runCatching {
             val names=changed.toList()
             val command=names.joinToString("\n") { name ->
                 profile.mixerRead(name)+" || exit 1"
             }
-            val rows=if(names.isEmpty()) emptyList() else audioRoot(command,30).lines()
+            val rows=if(names.isEmpty()) emptyList() else root(command,30).lines()
             check(rows.size==names.size) { "Incomplete mixer readback" }
             names.zip(rows).forEach { (name,row) ->
                 check(matches(name,mixerSelectedValue(row),before.getValue(name))) { "$name: readback differs" }

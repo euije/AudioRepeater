@@ -62,9 +62,19 @@ internal class AlsaMicRecorder(private val context: Context, private val side: P
         outputFile.writeBytes(ByteArray(44))
         started = SystemClock.elapsedRealtime()
         try {
-            lease.applyXml(*profile.nativePaths.toTypedArray())
-            profile.nativeControls.forEach { (name,value) -> lease.set(name,value) }
-            lease.verifyConfigured()
+            for(attempt in 0..1) {
+                lease.applyXml(*profile.nativePaths.toTypedArray())
+                profile.nativeControls.forEach { (name,value) -> lease.set(name,value) }
+                try { lease.verifyConfigured();break }
+                catch(error: IllegalStateException) {
+                    // Configuration is still before the native recorder and playback.
+                    // Reapply once if the Pixel 4 DSP reset a control during setup.
+                    if(attempt!=0 || profile.id!="flame-physical-io-v1" ||
+                        error.message?.startsWith("Physical route readback differs:")!=true)throw error
+                    android.util.Log.w("AudioRepeater","A2M_MIC_NATIVE_ROUTE_REAPPLY before_capture=true cause=${error.message}")
+                    Thread.sleep(50)
+                }
+            }
             android.util.Log.i("AudioRepeater","A2M_MIC_NATIVE_ROUTE profile=${profile.id} card=${profile.captureCard} pcm=${profile.capturePcm} channels=${profile.captureChannels} period=${profile.capturePeriod} trigger=${profile.captureTrigger} controls=${profile.nativeControls}")
             val restore=File(outputFile.path+".restore.sh").apply {
                 writeText("#!/system/bin/sh\nset -e\n"+lease.restoreCommand()+"\n")
