@@ -56,6 +56,8 @@ internal fun TestTokenScreen(
     var campaignExpanded by remember { mutableStateOf(false) }
     var lengthExpanded by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
+    var loadingToken by remember { mutableStateOf(false) }
+    var realScenarioStatus by remember { mutableStateOf<String?>(null) }
     val token = TestTokenSignal.parseToken(tokenText)
     val selectedFilter = filters[selectedLength]
 
@@ -137,6 +139,33 @@ internal fun TestTokenScreen(
                 }
             }
         }
+        OutlinedButton(
+            onClick = {
+                loadingToken = true
+                realScenarioStatus = "Connecting to Real-Scenario..."
+                scope.launch {
+                    try {
+                        val fetchedToken = RealScenarioTokenClient().fetchToken { message ->
+                            realScenarioStatus = message
+                        }
+                        onTokenChange(fetchedToken.toString())
+                        realScenarioStatus = "Loaded test token $fetchedToken."
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        realScenarioStatus = null
+                        showError(error.message ?: "Could not load the test token")
+                    } finally {
+                        loadingToken = false
+                    }
+                }
+            },
+            enabled = !loadingToken,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (loadingToken) "Waiting for test token..." else "Get token from Real-Scenario")
+        }
+        realScenarioStatus?.let { message -> Text(message) }
         OutlinedTextField(
             value = tokenText,
             onValueChange = { value ->
