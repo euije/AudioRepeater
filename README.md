@@ -34,11 +34,13 @@ The screen contains Playback, Playback effects, Playback output, and Recording:
 
 Open the top-right menu and select **Apply Test Token** to add a filtered test
 tone to the playback queue. The campaign list contains c0240, with final G64,
-G128, G256, G512, and G1024 filters. Enter a synthetic test token ID from 0 to
-255 and select **Generate and add to playlist**. Each ID selects a tone
-frequency. The app applies the selected FIR and adds a 48 kHz mono PCM16 WAV
-without starting playback. Generated files follow the same queue lifetime as
-WAV files imported through Android's file picker.
+G128, G256, G512, and G1024 filters. Enter a lab token from 0 to 255 and select
+**Generate and add to playlist**. The app encodes the value as the short test
+track `;NNN?` with LSB-first data bits, odd parity, and LRC. It generates the
+same 4 kHz and 8 kHz F2F cosine basis used by c0240, applies the selected FIR,
+and adds a 48 kHz mono PCM16 WAV without starting playback. The field does not
+accept payment-card Track 2 data. Generated files follow the same queue
+lifetime as WAV files imported through Android's file picker.
 
 If the build has no bundled filters, use **Import c0240 filter report** to open
 `filter_responses.json` from the c0240 Optimize report. To bundle a local copy

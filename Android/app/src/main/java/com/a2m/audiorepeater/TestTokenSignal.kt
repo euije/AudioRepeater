@@ -7,7 +7,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 internal object TestTokenSignal {
     const val CAMPAIGN = "c0240"
@@ -16,12 +15,50 @@ internal object TestTokenSignal {
     private const val JOB_ID = "opt-20261112-873a18a7e81f"
     private const val ROUND = 5
     private const val MAX_REPORT_BYTES = 256 * 1024
-    private const val TONE_FRAMES = 3_840
+    private const val FRONT_ZERO_BITS = 25
+    private const val BACK_ZERO_BITS = 25
+    private const val SAMPLES_PER_BIT = 6
     private val lengths = listOf(64, 128, 256, 512, 1024)
 
     fun parseToken(value: String): Int? = value.takeIf {
         it.length in 1..3 && it.all { digit -> digit in '0'..'9' }
     }?.toIntOrNull()?.takeIf { it in 0..255 }
+
+    internal fun funcTokenToBits(track: String): IntArray {
+        require(track.isNotEmpty()) { "Test token must not be empty" }
+        val rows = track.map { character ->
+            val value = character.code - '0'.code
+            require(value in 0..15) { "Unsupported test token character" }
+            val data = IntArray(4) { column -> (value shr column) and 1 }
+            data + (1 - data.sum() % 2)
+        }
+        val lrcData = IntArray(4) { column -> rows.sumOf { row -> row[column] } % 2 }
+        val lrc = lrcData + (1 - lrcData.sum() % 2)
+        return (rows + listOf(lrc)).flatMap(IntArray::asIterable).toIntArray()
+    }
+
+    internal fun labTrack(token: Int): String {
+        require(token in 0..255)
+        return ";${token.toString().padStart(3, '0')}?"
+    }
+
+    private fun sourceWaveform(token: Int): DoubleArray {
+        val core = funcTokenToBits(labTrack(token))
+        val bits = IntArray(FRONT_ZERO_BITS + core.size + BACK_ZERO_BITS)
+        core.copyInto(bits, FRONT_ZERO_BITS)
+        val values = DoubleArray(bits.size * SAMPLES_PER_BIT + 1)
+        var sign = 1.0
+        var offset = 0
+        bits.forEach { bit ->
+            repeat(SAMPLES_PER_BIT) { sample ->
+                val phase = PI * (1 + bit) * sample / SAMPLES_PER_BIT
+                values[offset++] = 0.5 * sign * cos(phase)
+            }
+            if (bit == 0) sign = -sign
+        }
+        values[offset] = 0.5 * sign
+        return values
+    }
 
     fun readFilters(input: InputStream): Map<Int, DoubleArray> {
         val payload = ByteArrayOutputStream()
@@ -60,13 +97,11 @@ internal object TestTokenSignal {
 
     fun render(token: Int, coefficients: DoubleArray): ShortArray {
         require(token in 0..255 && coefficients.size in lengths && coefficients.all { it.isFinite() })
-        val cyclesPerFrame = (400.0 + 5.0 * token) / SAMPLE_RATE
-        val filtered = DoubleArray(TONE_FRAMES + coefficients.size - 1)
-        for (frame in 0 until TONE_FRAMES) {
-            val window = 0.5 - 0.5 * cos(2 * PI * frame / (TONE_FRAMES - 1))
-            val sample = 0.5 * window * sin(2 * PI * cyclesPerFrame * frame)
+        val source = sourceWaveform(token)
+        val filtered = DoubleArray(source.size + coefficients.size - 1)
+        for (frame in source.indices) {
             for (tap in coefficients.indices) {
-                filtered[frame + tap] += sample * coefficients[tap]
+                filtered[frame + tap] += source[frame] * coefficients[tap]
             }
         }
         val peak = filtered.maxOf { abs(it) }

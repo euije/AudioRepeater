@@ -144,7 +144,7 @@ internal fun TestTokenScreen(
             },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Test token") },
-            supportingText = { Text("Enter 0–255 to generate a synthetic tone.") },
+            supportingText = { Text("Enter a lab token from 0 to 255. Odd parity and LRC are added before F2F synthesis.") },
             isError = tokenText.isNotEmpty() && token == null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true
