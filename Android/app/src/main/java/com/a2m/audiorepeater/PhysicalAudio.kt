@@ -280,8 +280,16 @@ internal class PhysicalSpeakerSession(private val side: PhysicalSide) : Closeabl
         selected.putAll(profile.speakerValues(side))
         selected.keys.forEach { lease.remember(it) }
     }
+    // Lavender's HAL starts the smart amp when route assist starts.
+    val applyAfterRouteAssist: Boolean
+        get() = profile.id == "lavender-physical-io-v1" && side == PhysicalSide.BOTTOM
+
     fun apply() {
-        selected.forEach { (name,value) -> lease.set(name,value) }
+        if (applyAfterRouteAssist) {
+            lease.applyValues(selected)
+        } else {
+            selected.forEach { (name,value) -> lease.set(name,value) }
+        }
         lease.verifyConfigured()
         Log.i("AudioRepeater","A2M_PHYSICAL_SPEAKER side=${side.name} profile=${profile.id} verified=true")
     }

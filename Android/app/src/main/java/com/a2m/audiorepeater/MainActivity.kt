@@ -2088,7 +2088,7 @@ private class AudioQueuePlayer(
             } else {
                 postRecordingState(RecordingUiState.Idle, runId)
             }
-            activePhysicalSpeaker?.apply()
+            activePhysicalSpeaker?.takeUnless { it.applyAfterRouteAssist }?.apply()
             if (useDirectAlsaInitHijack) {
                 playInitHijackQueue(
                     runId = runId,
@@ -2531,7 +2531,8 @@ private class AudioQueuePlayer(
         directAlsaPcmDevice: Int?
     ) {
         var profile = RootAlsaProfile.current(directAlsaPcmDevice)
-        activePhysicalSpeaker?.let { profile = it.patch(profile) }
+        val physicalSpeaker = activePhysicalSpeaker
+        physicalSpeaker?.takeUnless { it.applyAfterRouteAssist }?.let { profile = it.patch(profile) }
         if (profile.usesMmap) {
             require(wavSpec.sampleRate == 48000 && wavSpec.channelCount in 1..2) {
                 "Pixel 10 ALSA mmap requires 48 kHz mono or stereo integer PCM"
@@ -2591,6 +2592,11 @@ private class AudioQueuePlayer(
             Thread.sleep(ROOT_ALSA_ROUTE_STARTUP_MILLIS)
             if (stopped) return
 
+            physicalSpeaker?.takeIf { it.applyAfterRouteAssist }?.let { speaker ->
+                speaker.apply()
+                profile = speaker.patch(profile)
+                currentRootAlsaProfile = profile
+            }
             postPathStatus(
                 "Actual: Direct ALSA ${profile.apiLabel} / ${profile.pcmNode} / ${wavSpec.sampleRate} Hz",
                 runId
