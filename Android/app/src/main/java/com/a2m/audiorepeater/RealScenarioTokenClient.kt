@@ -3,6 +3,7 @@ package com.a2m.audiorepeater
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -12,29 +13,23 @@ import org.json.JSONObject
 internal class RealScenarioTokenClient(
     private val endpoints: List<String> = DEFAULT_ENDPOINTS
 ) {
-    suspend fun fetchTrack2(onStatus: (String) -> Unit): String {
+    suspend fun fetchTrack2(onStarted: (Long) -> Unit): String {
         val (endpoint, initialStatus) = findEndpoint()
         var status = initialStatus
         if (status.optString("phase") !in ACTIVE_PHASES) {
-            onStatus("Starting Real-Scenario...")
             status = request(endpoint, "/api/real-scenario/start", "POST")
         }
+        val startedAt = parseStartedAt(status.optString("started_at")) ?: System.currentTimeMillis()
+        onStarted(startedAt)
+        val waitMillis = (startedAt + COUNTDOWN_DURATION_MS - System.currentTimeMillis()).coerceAtLeast(0L)
+        delay(waitMillis)
 
-        val deadline = System.currentTimeMillis() + TOKEN_TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
-            track2FromStatus(status)?.let { return it }
-            val phase = status.optString("phase")
-            if (phase == "error") {
-                throw IOException(status.optString("error").ifBlank { "Real-Scenario failed." })
-            }
-            if (phase == "complete") {
-                throw IOException("Real-Scenario finished without a Track 2 token.")
-            }
-            onStatus(statusText(phase))
-            delay(POLL_INTERVAL_MS)
-            status = request(endpoint, "/api/real-scenario/status", "GET")
+        status = request(endpoint, "/api/real-scenario/status", "GET")
+        track2FromStatus(status)?.let { return it }
+        if (status.optString("phase") == "error") {
+            throw IOException(status.optString("error").ifBlank { "Real-Scenario failed." })
         }
-        throw IOException("Timed out while waiting for a Track 2 token.")
+        throw IOException("No Track 2 token was available after the countdown.")
     }
 
     private suspend fun findEndpoint(): Pair<String, JSONObject> {
@@ -79,15 +74,6 @@ internal class RealScenarioTokenClient(
             }
         }
 
-    private fun statusText(phase: String): String = when (phase) {
-        "starting" -> "Starting Real-Scenario..."
-        "awaiting_pin" -> "Waiting for Wallet authentication..."
-        "preparing" -> "Preparing Wallet..."
-        "authenticated" -> "Waiting for the Track 2 token..."
-        "closing" -> "Checking the last Track 2 token..."
-        else -> "Waiting for Real-Scenario..."
-    }
-
     companion object {
         internal val DEFAULT_ENDPOINTS = listOf(
             "http://100.109.99.54:8766",
@@ -95,8 +81,13 @@ internal class RealScenarioTokenClient(
         )
         private val ACTIVE_PHASES = setOf("starting", "awaiting_pin", "preparing", "authenticated", "closing")
         private const val REQUEST_TIMEOUT_MS = 10_000
-        private const val POLL_INTERVAL_MS = 500L
-        private const val TOKEN_TIMEOUT_MS = 180_000L
+        internal const val COUNTDOWN_DURATION_MS = 60_000L
+
+        internal fun parseStartedAt(value: String): Long? =
+            runCatching { Instant.parse(value).toEpochMilli() }.getOrNull()
+
+        internal fun remainingSeconds(startedAt: Long, now: Long): Double =
+            ((startedAt + COUNTDOWN_DURATION_MS - now).coerceAtLeast(0L)) / 1000.0
 
         internal fun track2FromStatus(status: JSONObject): String? {
             val records = status.optJSONArray("records") ?: return null

@@ -33,8 +33,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.io.FileNotFoundException
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -59,10 +61,24 @@ internal fun TestTokenScreen(
     var loading by remember { mutableStateOf(false) }
     var loadingToken by remember { mutableStateOf(false) }
     var realScenarioStatus by remember { mutableStateOf<String?>(null) }
+    var realScenarioStartedAt by remember { mutableStateOf<Long?>(null) }
+    var realScenarioRemainingSeconds by remember { mutableStateOf<Double?>(null) }
     var maxNormText by rememberSaveable { mutableStateOf("1.0") }
     val track2 = TestTokenSignal.parseTrack2(tokenText)
     val maxNorm = TestTokenSignal.parseMaxNorm(maxNormText)
     val selectedFilter = filters[selectedLength]
+
+    LaunchedEffect(realScenarioStartedAt) {
+        val startedAt = realScenarioStartedAt ?: return@LaunchedEffect
+        do {
+            realScenarioRemainingSeconds = RealScenarioTokenClient.remainingSeconds(
+                startedAt,
+                System.currentTimeMillis()
+            )
+            if (realScenarioRemainingSeconds == 0.0) break
+            delay(100)
+        } while (true)
+    }
 
     LaunchedEffect(Unit) {
         if (filters.isNotEmpty()) return@LaunchedEffect
@@ -146,10 +162,13 @@ internal fun TestTokenScreen(
             onClick = {
                 loadingToken = true
                 realScenarioStatus = "Connecting to Real-Scenario..."
+                realScenarioStartedAt = null
+                realScenarioRemainingSeconds = null
                 scope.launch {
                     try {
-                        val fetchedToken = RealScenarioTokenClient().fetchTrack2 { message ->
-                            realScenarioStatus = message
+                        val fetchedToken = RealScenarioTokenClient().fetchTrack2 { startedAt ->
+                            realScenarioStartedAt = startedAt
+                            realScenarioStatus = "Real-Scenario is running."
                         }
                         onTokenChange(fetchedToken)
                         realScenarioStatus = "Loaded Track 2 token."
@@ -169,6 +188,9 @@ internal fun TestTokenScreen(
             Text(if (loadingToken) "Waiting for Track 2 token..." else "Get token from Real-Scenario")
         }
         realScenarioStatus?.let { message -> Text(message) }
+        realScenarioRemainingSeconds?.let { remaining ->
+            Text("Remaining time: ${String.format(Locale.US, "%.1f", remaining)} s")
+        }
         OutlinedTextField(
             value = tokenText,
             onValueChange = { value ->
