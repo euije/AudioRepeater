@@ -61,18 +61,18 @@ internal fun TestTokenScreen(
     var loading by remember { mutableStateOf(false) }
     var loadingToken by remember { mutableStateOf(false) }
     var realScenarioStatus by remember { mutableStateOf<String?>(null) }
-    var realScenarioStartedAt by remember { mutableStateOf<Long?>(null) }
+    var realScenarioDeadlineAt by remember { mutableStateOf<Long?>(null) }
     var realScenarioRemainingSeconds by remember { mutableStateOf<Double?>(null) }
     var maxNormText by rememberSaveable { mutableStateOf("1.0") }
     val track2 = TestTokenSignal.parseTrack2(tokenText)
     val maxNorm = TestTokenSignal.parseMaxNorm(maxNormText)
     val selectedFilter = filters[selectedLength]
 
-    LaunchedEffect(realScenarioStartedAt) {
-        val startedAt = realScenarioStartedAt ?: return@LaunchedEffect
+    LaunchedEffect(realScenarioDeadlineAt) {
+        val deadlineAt = realScenarioDeadlineAt ?: return@LaunchedEffect
         do {
             realScenarioRemainingSeconds = RealScenarioTokenClient.remainingSeconds(
-                startedAt,
+                deadlineAt,
                 System.currentTimeMillis()
             )
             if (realScenarioRemainingSeconds == 0.0) break
@@ -161,14 +161,14 @@ internal fun TestTokenScreen(
         OutlinedButton(
             onClick = {
                 loadingToken = true
-                realScenarioStatus = "Connecting to Real-Scenario..."
-                realScenarioStartedAt = null
+                realScenarioStatus = "Waiting for Wallet authentication..."
+                realScenarioDeadlineAt = null
                 realScenarioRemainingSeconds = null
                 scope.launch {
                     try {
-                        val fetchedToken = RealScenarioTokenClient().fetchTrack2 { startedAt ->
-                            realScenarioStartedAt = startedAt
-                            realScenarioStatus = "Real-Scenario is running."
+                        val fetchedToken = RealScenarioTokenClient().fetchTrack2 { deadlineAt ->
+                            realScenarioDeadlineAt = deadlineAt
+                            realScenarioStatus = "Wallet authenticated. Waiting for Track 2 token..."
                         }
                         onTokenChange(fetchedToken)
                         realScenarioStatus = "Loaded Track 2 token."

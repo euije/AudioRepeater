@@ -5,11 +5,11 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class RealScenarioTokenClientTest {
-    @Test fun derivesTheCountdownFromTheInitialStartTime() {
-        val startedAt = RealScenarioTokenClient.parseStartedAt("2026-11-29T09:00:00.000Z")!!
-        assertEquals(60.0, RealScenarioTokenClient.remainingSeconds(startedAt, startedAt), 0.0)
-        assertEquals(47.5, RealScenarioTokenClient.remainingSeconds(startedAt, startedAt + 12_500), 0.0)
-        assertEquals(0.0, RealScenarioTokenClient.remainingSeconds(startedAt, startedAt + 70_000), 0.0)
+    @Test fun derivesTheCountdownFromTheAuthenticationDeadline() {
+        val deadlineAt = RealScenarioTokenClient.parseDeadlineAt("2026-11-29T09:01:00.000Z")!!
+        assertEquals(60.0, RealScenarioTokenClient.remainingSeconds(deadlineAt, deadlineAt - 60_000), 0.0)
+        assertEquals(47.5, RealScenarioTokenClient.remainingSeconds(deadlineAt, deadlineAt - 47_500), 0.0)
+        assertEquals(0.0, RealScenarioTokenClient.remainingSeconds(deadlineAt, deadlineAt + 10_000), 0.0)
     }
 
     @Test fun returnsTheLatestValidTrackTwoToken() {
