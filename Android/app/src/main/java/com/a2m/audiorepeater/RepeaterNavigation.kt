@@ -49,19 +49,18 @@ internal fun RepeaterNavigation(
         gesturesEnabled = drawer.isOpen,
         drawerContent = {
             ModalDrawerSheet(drawerState = drawer) {
-                if (drawer.isOpen || drawer.targetValue == DrawerValue.Open) {
-                    Spacer(Modifier.height(12.dp))
-                    RepeaterScreen.entries.forEach { destination ->
-                        NavigationDrawerItem(
-                            label = { Text(destination.label) },
-                            selected = screen == destination,
-                            onClick = {
-                                onNavigate(destination)
-                                scope.launch { drawer.close() }
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                    }
+                // The drawer needs to measure the items before it can animate open.
+                Spacer(Modifier.height(12.dp))
+                RepeaterScreen.entries.forEach { destination ->
+                    NavigationDrawerItem(
+                        label = { Text(destination.label) },
+                        selected = screen == destination,
+                        onClick = {
+                            onNavigate(destination)
+                            scope.launch { drawer.close() }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                 }
             }
         }
