@@ -5,20 +5,20 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class RealScenarioTokenClientTest {
-    @Test fun parsesNumericAndTrackFormattedTestTokens() {
-        assertEquals(42, RealScenarioTokenClient.parseTokenValue("42"))
-        assertEquals(7, RealScenarioTokenClient.parseTokenValue(";007?"))
-        assertEquals(255, RealScenarioTokenClient.parseTokenValue(";255?"))
+    @Test fun returnsTheLatestValidTrackTwoToken() {
+        val records = listOf(
+            2 to ";012?",
+            1 to ";111?",
+            2 to ";1234567890123456=99121010000000000000?"
+        )
+        assertEquals(
+            ";1234567890123456=99121010000000000000?",
+            RealScenarioTokenClient.track2FromRecords(records)
+        )
     }
 
-    @Test fun rejectsValuesThatDoNotFitTheTestTokenInput() {
-        assertNull(RealScenarioTokenClient.parseTokenValue(";256?"))
-        assertNull(RealScenarioTokenClient.parseTokenValue(";1234?"))
-        assertNull(RealScenarioTokenClient.parseTokenValue(";123=456?"))
-    }
-
-    @Test fun prefersTheLatestTrackTwoToken() {
-        val records = listOf(2 to ";012?", 1 to "99", 2 to ";034?")
-        assertEquals(34, RealScenarioTokenClient.tokenFromRecords(records))
+    @Test fun rejectsOtherTracksAndInvalidTrackTwoValues() {
+        assertNull(RealScenarioTokenClient.track2FromRecords(listOf(3 to ";012?")))
+        assertNull(RealScenarioTokenClient.track2FromRecords(listOf(2 to ";012")))
     }
 }

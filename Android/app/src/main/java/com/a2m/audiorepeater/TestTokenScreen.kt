@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,7 +49,7 @@ internal fun TestTokenScreen(
     selectedLength: Int,
     onLengthChange: (Int) -> Unit,
     canAdd: Boolean,
-    onAdd: (Int, Int, DoubleArray) -> Unit,
+    onAdd: (String, Int, DoubleArray, Double) -> Unit,
     showError: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -58,7 +59,9 @@ internal fun TestTokenScreen(
     var loading by remember { mutableStateOf(false) }
     var loadingToken by remember { mutableStateOf(false) }
     var realScenarioStatus by remember { mutableStateOf<String?>(null) }
-    val token = TestTokenSignal.parseToken(tokenText)
+    var maxNormText by rememberSaveable { mutableStateOf("1.0") }
+    val track2 = TestTokenSignal.parseTrack2(tokenText)
+    val maxNorm = TestTokenSignal.parseMaxNorm(maxNormText)
     val selectedFilter = filters[selectedLength]
 
     LaunchedEffect(Unit) {
@@ -145,11 +148,11 @@ internal fun TestTokenScreen(
                 realScenarioStatus = "Connecting to Real-Scenario..."
                 scope.launch {
                     try {
-                        val fetchedToken = RealScenarioTokenClient().fetchToken { message ->
+                        val fetchedToken = RealScenarioTokenClient().fetchTrack2 { message ->
                             realScenarioStatus = message
                         }
-                        onTokenChange(fetchedToken.toString())
-                        realScenarioStatus = "Loaded test token $fetchedToken."
+                        onTokenChange(fetchedToken)
+                        realScenarioStatus = "Loaded Track 2 token."
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
@@ -163,24 +166,36 @@ internal fun TestTokenScreen(
             enabled = !loadingToken,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (loadingToken) "Waiting for test token..." else "Get token from Real-Scenario")
+            Text(if (loadingToken) "Waiting for Track 2 token..." else "Get token from Real-Scenario")
         }
         realScenarioStatus?.let { message -> Text(message) }
         OutlinedTextField(
             value = tokenText,
             onValueChange = { value ->
-                if (value.length <= 3 && value.all { it in '0'..'9' }) onTokenChange(value)
+                if (value.length <= 80 && value.all(TestTokenSignal::isTrack2Character)) onTokenChange(value)
             },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Test token") },
-            supportingText = { Text("Enter a lab token from 0 to 255. Odd parity and LRC are added before F2F synthesis.") },
-            isError = tokenText.isNotEmpty() && token == null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            label = { Text("Track 2 token") },
+            isError = tokenText.isNotEmpty() && track2 == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+            singleLine = true
+        )
+        OutlinedTextField(
+            value = maxNormText,
+            onValueChange = { value ->
+                val normalized = value.replace(',', '.')
+                if (normalized.length <= 8 && normalized.count { it == '.' } <= 1 &&
+                    normalized.all { it.isDigit() || it == '.' }) maxNormText = normalized
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Max norm") },
+            isError = maxNormText.isNotEmpty() && maxNorm == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true
         )
         Button(
-            onClick = { onAdd(checkNotNull(token), selectedLength, checkNotNull(selectedFilter)) },
-            enabled = canAdd && token != null && selectedFilter != null && !loading
+            onClick = { onAdd(checkNotNull(track2), selectedLength, checkNotNull(selectedFilter), checkNotNull(maxNorm)) },
+            enabled = canAdd && track2 != null && selectedFilter != null && maxNorm != null && !loading
         ) {
             Text("Generate and add to playlist")
         }

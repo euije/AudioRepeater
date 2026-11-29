@@ -20,15 +20,21 @@ internal object TestTokenSignal {
     private const val SAMPLES_PER_BIT = 6
     private val lengths = listOf(64, 128, 256, 512, 1024)
 
-    fun parseToken(value: String): Int? = value.takeIf {
-        it.length in 1..3 && it.all { digit -> digit in '0'..'9' }
-    }?.toIntOrNull()?.takeIf { it in 0..255 }
+    fun parseTrack2(value: String): String? = value.takeIf {
+        it.length in 3..80 && it.first() == ';' && it.last() == '?' &&
+            it.drop(1).dropLast(1).isNotEmpty() && it.all(::isTrack2Character)
+    }
+
+    fun parseMaxNorm(value: String): Double? = value.toDoubleOrNull()?.takeIf {
+        it.isFinite() && it > 0.0 && it <= 1.0
+    }
+
+    fun isTrack2Character(character: Char): Boolean = character.code in '0'.code..'?'.code
 
     internal fun funcTokenToBits(track: String): IntArray {
-        require(track.isNotEmpty()) { "Test token must not be empty" }
-        val rows = track.map { character ->
+        val normalizedTrack = requireNotNull(parseTrack2(track)) { "Enter a valid Track 2 token" }
+        val rows = normalizedTrack.map { character ->
             val value = character.code - '0'.code
-            require(value in 0..15) { "Unsupported test token character" }
             val data = IntArray(4) { column -> (value shr column) and 1 }
             data + (1 - data.sum() % 2)
         }
@@ -37,13 +43,8 @@ internal object TestTokenSignal {
         return (rows + listOf(lrc)).flatMap(IntArray::asIterable).toIntArray()
     }
 
-    internal fun labTrack(token: Int): String {
-        require(token in 0..255)
-        return ";${token.toString().padStart(3, '0')}?"
-    }
-
-    private fun sourceWaveform(token: Int): DoubleArray {
-        val core = funcTokenToBits(labTrack(token))
+    private fun sourceWaveform(track: String): DoubleArray {
+        val core = funcTokenToBits(track)
         val bits = IntArray(FRONT_ZERO_BITS + core.size + BACK_ZERO_BITS)
         core.copyInto(bits, FRONT_ZERO_BITS)
         val values = DoubleArray(bits.size * SAMPLES_PER_BIT + 1)
@@ -95,9 +96,11 @@ internal object TestTokenSignal {
         return filters.toSortedMap()
     }
 
-    fun render(token: Int, coefficients: DoubleArray): ShortArray {
-        require(token in 0..255 && coefficients.size in lengths && coefficients.all { it.isFinite() })
-        val source = sourceWaveform(token)
+    fun render(track: String, coefficients: DoubleArray, maxNorm: Double): ShortArray {
+        requireNotNull(parseTrack2(track)) { "Enter a valid Track 2 token" }
+        require(maxNorm > 0.0 && maxNorm <= 1.0 && maxNorm.isFinite()) { "Max norm must be greater than 0 and at most 1" }
+        require(coefficients.size in lengths && coefficients.all { it.isFinite() })
+        val source = sourceWaveform(track)
         val filtered = DoubleArray(source.size + coefficients.size - 1)
         for (frame in source.indices) {
             for (tap in coefficients.indices) {
@@ -105,8 +108,11 @@ internal object TestTokenSignal {
             }
         }
         val peak = filtered.maxOf { abs(it) }
-        require(peak.isFinite()) { "The filtered signal is out of range" }
-        val gain = if (peak > 0.5) 0.5 / peak else 1.0
-        return ShortArray(filtered.size) { frame -> (filtered[frame] * gain * 32768).roundToInt().toShort() }
+        require(peak.isFinite() && peak > 0.0) { "The filtered signal has no finite amplitude" }
+        val gain = maxNorm / peak
+        return ShortArray(filtered.size) { frame ->
+            (filtered[frame] * gain * 32768).roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
     }
 }

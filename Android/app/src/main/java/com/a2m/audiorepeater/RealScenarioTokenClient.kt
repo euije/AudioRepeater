@@ -12,7 +12,7 @@ import org.json.JSONObject
 internal class RealScenarioTokenClient(
     private val endpoints: List<String> = DEFAULT_ENDPOINTS
 ) {
-    suspend fun fetchToken(onStatus: (String) -> Unit): Int {
+    suspend fun fetchTrack2(onStatus: (String) -> Unit): String {
         val (endpoint, initialStatus) = findEndpoint()
         var status = initialStatus
         if (status.optString("phase") !in ACTIVE_PHASES) {
@@ -22,19 +22,19 @@ internal class RealScenarioTokenClient(
 
         val deadline = System.currentTimeMillis() + TOKEN_TIMEOUT_MS
         while (System.currentTimeMillis() < deadline) {
-            tokenFromStatus(status)?.let { return it }
+            track2FromStatus(status)?.let { return it }
             val phase = status.optString("phase")
             if (phase == "error") {
                 throw IOException(status.optString("error").ifBlank { "Real-Scenario failed." })
             }
             if (phase == "complete") {
-                throw IOException("Real-Scenario finished without a test token.")
+                throw IOException("Real-Scenario finished without a Track 2 token.")
             }
             onStatus(statusText(phase))
             delay(POLL_INTERVAL_MS)
             status = request(endpoint, "/api/real-scenario/status", "GET")
         }
-        throw IOException("Timed out while waiting for a test token.")
+        throw IOException("Timed out while waiting for a Track 2 token.")
     }
 
     private suspend fun findEndpoint(): Pair<String, JSONObject> {
@@ -83,8 +83,8 @@ internal class RealScenarioTokenClient(
         "starting" -> "Starting Real-Scenario..."
         "awaiting_pin" -> "Waiting for Wallet authentication..."
         "preparing" -> "Preparing Wallet..."
-        "authenticated" -> "Waiting for the test token..."
-        "closing" -> "Checking the last test token..."
+        "authenticated" -> "Waiting for the Track 2 token..."
+        "closing" -> "Checking the last Track 2 token..."
         else -> "Waiting for Real-Scenario..."
     }
 
@@ -98,26 +98,20 @@ internal class RealScenarioTokenClient(
         private const val POLL_INTERVAL_MS = 500L
         private const val TOKEN_TIMEOUT_MS = 180_000L
 
-        internal fun tokenFromStatus(status: JSONObject): Int? {
+        internal fun track2FromStatus(status: JSONObject): String? {
             val records = status.optJSONArray("records") ?: return null
             val candidates = (0 until records.length()).mapNotNull { index ->
                 records.optJSONObject(index)?.let { record ->
                     record.optInt("track", -1) to record.optString("value")
                 }
             }
-            return tokenFromRecords(candidates)
+            return track2FromRecords(candidates)
         }
 
-        internal fun tokenFromRecords(records: List<Pair<Int, String>>): Int? {
-            return records.asReversed().sortedBy { (track, _) -> if (track == 2) 0 else 1 }
-                .firstNotNullOfOrNull { (_, value) -> parseTokenValue(value) }
-        }
-
-        internal fun parseTokenValue(value: String): Int? {
-            val trimmed = value.trim()
-            TestTokenSignal.parseToken(trimmed)?.let { return it }
-            val trackToken = Regex("^;(\\d{1,3})\\?$").matchEntire(trimmed)?.groupValues?.get(1)
-            return trackToken?.let(TestTokenSignal::parseToken)
+        internal fun track2FromRecords(records: List<Pair<Int, String>>): String? {
+            return records.asReversed().firstNotNullOfOrNull { (track, value) ->
+                if (track == 2) TestTokenSignal.parseTrack2(value.trim()) else null
+            }
         }
     }
 }

@@ -414,17 +414,21 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
                 selectedLength = testFilterLength,
                 onLengthChange = { testFilterLength = it },
                 canAdd = debugConfigLoaded && !isPlaying && !isImporting && pendingPlaybackRequest == null,
-                onAdd = { token, length, coefficients ->
+                onAdd = { track2, length, coefficients, maxNorm ->
                     if (!isImporting) {
                         isImporting = true
                         val id = UUID.randomUUID().toString()
                         val file = File(context.audioCacheDirectory(), "$id.wav")
-                        val name = "${TestTokenSignal.CAMPAIGN}_G${length}_test_${token}.wav"
+                        val tokenLabel = track2.filter(Char::isDigit).takeLast(16).ifEmpty { "token" }
+                        val normLabel = maxNorm.toString().replace('.', 'p')
+                        val name = "${TestTokenSignal.CAMPAIGN}_G${length}_track2_${tokenLabel}_max${normLabel}.wav"
                         val repeats = (defaultRepeat ?: 1).toString()
                         scope.launch {
                             var added = false
                             val message = try {
-                                val samples = withContext(Dispatchers.Default) { TestTokenSignal.render(token, coefficients) }
+                                val samples = withContext(Dispatchers.Default) {
+                                    TestTokenSignal.render(track2, coefficients, maxNorm)
+                                }
                                 withContext(Dispatchers.IO) { file.writeTestTokenWav(samples) }
                                 items.add(WavAudioItem("generated://$id", file.absolutePath, name, repeats, id = id))
                                 added = true
