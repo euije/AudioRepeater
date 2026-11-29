@@ -32,6 +32,19 @@ The screen contains Playback, Playback effects, Playback output, and Recording:
 - Record the microphone alongside playback with the UNPROCESSED input source.
 - Adjust repeats and delays in the horizontal controls row.
 
+Open the top-right menu and select **Apply Test Token** to add a filtered test
+tone to the playback queue. The campaign list contains c0240, with final G64,
+G128, G256, G512, and G1024 filters. Enter a synthetic test token ID from 0 to
+255 and select **Generate and add to playlist**. Each ID selects a tone
+frequency. The app applies the selected FIR and adds a 48 kHz mono PCM16 WAV
+without starting playback. Generated files follow the same queue lifetime as
+WAV files imported through Android's file picker.
+
+If the build has no bundled filters, use **Import c0240 filter report** to open
+`filter_responses.json` from the c0240 Optimize report. To bundle a local copy
+in the APK, save it as `c0240-filter-responses.json` in an assets directory and
+pass that directory to Gradle as `-Pc0240FilterAssets=...`.
+
 App audio and settings are excluded from Android cloud backup and device
 transfer. Export recordings manually before removing the app or replacing a
 phone. Updates installed with `adb install -r` retain existing app data.

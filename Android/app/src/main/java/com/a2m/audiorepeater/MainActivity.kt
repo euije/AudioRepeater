@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -52,19 +53,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -102,6 +98,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -134,7 +131,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -144,6 +140,11 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
         context.clearAudioCache()
         mutableStateListOf<WavAudioItem>()
     }
+    var screen by rememberSaveable { mutableStateOf(RepeaterScreen.PLAYBACK) }
+    val playbackScroll = rememberLazyListState()
+    var testToken by rememberSaveable { mutableStateOf("") }
+    var testFilterLength by rememberSaveable { mutableStateOf(64) }
+    var testFilters by remember { mutableStateOf<Map<Int, DoubleArray>>(emptyMap()) }
     var defaultRepeatText by rememberSaveable { mutableStateOf("1") }
     var sameFileDelayText by rememberSaveable { mutableStateOf("0") }
     var differentFileDelayText by rememberSaveable { mutableStateOf("0") }
@@ -402,19 +403,51 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(text = "AudioRepeater") },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
+    RepeaterNavigation(screen, { screen = it }, snackbarHostState) { innerPadding ->
+        if (screen == RepeaterScreen.TEST_TOKEN) {
+            TestTokenScreen(
+                padding = innerPadding,
+                tokenText = testToken,
+                onTokenChange = { testToken = it },
+                filters = testFilters,
+                onFiltersLoaded = { testFilters = it },
+                selectedLength = testFilterLength,
+                onLengthChange = { testFilterLength = it },
+                canAdd = debugConfigLoaded && !isPlaying && !isImporting && pendingPlaybackRequest == null,
+                onAdd = { token, length, coefficients ->
+                    if (!isImporting) {
+                        isImporting = true
+                        val id = UUID.randomUUID().toString()
+                        val file = File(context.audioCacheDirectory(), "$id.wav")
+                        val name = "${TestTokenSignal.CAMPAIGN}_G${length}_test_${token}.wav"
+                        val repeats = (defaultRepeat ?: 1).toString()
+                        scope.launch {
+                            var added = false
+                            val message = try {
+                                val samples = withContext(Dispatchers.Default) { TestTokenSignal.render(token, coefficients) }
+                                withContext(Dispatchers.IO) { file.writeTestTokenWav(samples) }
+                                items.add(WavAudioItem("generated://$id", file.absolutePath, name, repeats, id = id))
+                                added = true
+                                screen = RepeaterScreen.PLAYBACK
+                                "Added $name to playlist"
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                "Could not generate the test signal"
+                            } finally {
+                                if (!added) file.delete()
+                                isImporting = false
+                            }
+                            snackbarHostState.showSnackbar(message)
+                        }
+                    }
+                },
+                showError = { message -> scope.launch { snackbarHostState.showSnackbar(message) } }
             )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { innerPadding ->
+            return@RepeaterNavigation
+        }
         LazyColumn(
+            state = playbackScroll,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -4034,6 +4067,14 @@ private fun OutputStream.writePcm16WavHeader(
     writeUnsignedShortLe(16)
     write("data".toByteArray(StandardCharsets.US_ASCII))
     writeUnsignedIntLe(dataBytes)
+}
+
+private fun File.writeTestTokenWav(samples: ShortArray) {
+    parentFile?.mkdirs()
+    outputStream().buffered().use { output ->
+        output.writePcm16WavHeader(TestTokenSignal.SAMPLE_RATE, 1, 2L * samples.size)
+        samples.forEach { output.writeUnsignedShortLe(it.toInt()) }
+    }
 }
 
 private fun OutputStream.writeIntegerPcmWavHeader(

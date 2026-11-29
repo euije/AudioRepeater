@@ -57,6 +57,9 @@ android {
 val pixel10MmapAssets = layout.buildDirectory.dir("generated/pixel10MmapAssets")
 val pixel10MmapPlayer = pixel10MmapAssets.map { it.file("pixel10_mmap/arm64-v8a/player") }
 android.sourceSets.getByName("main").assets.srcDir(pixel10MmapAssets)
+providers.gradleProperty("c0240FilterAssets").orNull?.let { directory ->
+    android.sourceSets.getByName("main").assets.srcDir(directory)
+}
 val buildPixel10MmapHelper by tasks.registering(Exec::class) {
     val source = file("src/main/cpp/pixel10_mmap/pcm_mmap_player.c")
     val header = file("src/main/cpp/pixel10_mmap/tinyalsa_abi.h")
