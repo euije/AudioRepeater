@@ -30,6 +30,12 @@ the app opens no network port for this control. It acknowledges each command
 once and retains the last command ID across restarts. Opening the page does not
 start playback. Grant microphone permission in the app before web recording.
 
+Control version 2 dispatches commands on file events. The viewer reuses verified
+WAVs and updates the queue without restarting the app. Stop has a separate
+priority mailbox and cancels its session even if Play arrives later. State
+changes wake the viewer immediately; playback cleanup still finishes before
+the next session starts.
+
 The screen contains Playback, Playback effects, Playback output, and Recording:
 
 - Select one playback path: ALSA(root), ALSA(init), AAudio, or AudioTrack.

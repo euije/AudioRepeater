@@ -311,10 +311,15 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
                 val entries = command.getJSONArray("entries")
                 require(entries.length() in 0..100)
                 val knownPaths = context.loadPersistedDebugAudioConfig()?.localPaths.orEmpty().toSet()
+                command.optJSONArray("expected_paths")?.let { expected ->
+                    require((0 until expected.length()).map { expected.getString(it) } == items.map { it.localPath }) { "The app playlist changed; reload it before playback." }
+                }
+                val uploadRoot = File(context.filesDir, "viewer-inputs").canonicalPath + "/"
                 val loaded = (0 until entries.length()).map { i ->
                     val entry = entries.getJSONObject(i)
                     val path = entry.getString("path")
-                    require(path in knownPaths && File(path).isFile) { "Reload the playlist before playback." }
+                    val file = File(path)
+                    require(file.isFile && (path in knownPaths || file.canonicalPath.startsWith(uploadRoot))) { "Reload the playlist before playback." }
                     val repeats = entry.getInt("repeats")
                     require(repeats in 1..100000)
                     WavAudioItem("debug://$path", path, File(path).name, repeats.toString(), entry.getBoolean("enabled"), false)
@@ -331,6 +336,11 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
                 selectedBackend = backend; processing = requestedProcessing; recordUnprocessed = record
                 defaultRepeatText = command.getInt("default_repeats").toString()
                 sameFileDelayText = same.toString(); differentFileDelayText = different.toString()
+                context.savePersistedDebugAudioConfig(DebugAudioConfig(
+                    loaded.map { it.localPath }, command.getInt("default_repeats"), same.toString(), different.toString(),
+                    backend == PlaybackBackend.AAUDIO, backend == PlaybackBackend.ALSA_ROOT,
+                    backend == PlaybackBackend.ALSA_INIT, false, false,
+                    settings.optInt("pcm_profile", -1).takeIf { it >= 0 }, record, false, requestedProcessing))
                 webPlaybackError = null
                 if (command.getString("action") == "play") {
                     (context as? Activity)?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1990,7 +2000,7 @@ private class AudioQueuePlayer(
     private val playbackMutex = Mutex()
     private var playbackJob: Job? = null
     private var lastPlaybackJob: Job? = null
-    fun isPlaybackSettled(): Boolean = lastPlaybackJob?.isCompleted != false && currentRootAlsaCleanupThread?.isAlive != true
+    fun isPlaybackSettled(): Boolean = playbackJob?.isCompleted != false && lastPlaybackJob?.isCompleted != false && currentRootAlsaCleanupThread?.isAlive != true
 
     @Volatile
     private var stopped = true
