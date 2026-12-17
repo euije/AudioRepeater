@@ -55,7 +55,7 @@ internal fun DebugWebControl(ready: Boolean, enabled: Boolean = true, onCommand:
                     runCatching {
                         val session = stop.getString("session_id")
                         require(session.matches(Regex("[a-f0-9-]{36}")))
-                        val stopActive = sessions.stop(session)
+                        val stopActive = sessions.stop(session, latestStatus.value().optInt("playback_generation"))
                         // Stop audio before persisting the cancellation receipt.
                         if (stopActive) latestCommand.value(JSONObject().put("action", "stop"))
                         withContext(Dispatchers.IO) {
@@ -79,6 +79,7 @@ internal fun DebugWebControl(ready: Boolean, enabled: Boolean = true, onCommand:
                             sessions.start(session)
                         }
                         if (command.optString("action") != "ping") latestCommand.value(command)
+                        if (command.optString("action") == "play") sessions.bindGeneration(latestStatus.value().optInt("playback_generation"))
                     }.onSuccess { acknowledgement.put("ok", true) }
                         .onFailure { acknowledgement.put("ok", false).put("error", it.message ?: "Web command failed") }
                 }

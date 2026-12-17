@@ -360,7 +360,7 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
             is PlaybackUiState.Playing -> "playing"
             is PlaybackUiState.Waiting -> "waiting"
             else -> "idle"
-        }).put("settled", player.isPlaybackSettled()).put("error", webPlaybackError ?: JSONObject.NULL)
+        }).put("settled", player.isPlaybackSettled()).put("playback_generation", player.playbackGeneration()).put("error", webPlaybackError ?: JSONObject.NULL)
             .put("backend", selectedBackend.name).put("processing", debugProcessingJson(processing))
             .put("record", recordUnprocessed).put("default_repeats", defaultRepeatText)
             .put("repeat_delay", sameFileDelayText).put("file_delay", differentFileDelayText)
@@ -2000,6 +2000,7 @@ private class AudioQueuePlayer(
     private val playbackMutex = Mutex()
     private var playbackJob: Job? = null
     private var lastPlaybackJob: Job? = null
+    fun playbackGeneration(): Int = playbackRunId
     fun isPlaybackSettled(): Boolean = playbackJob?.isCompleted != false && lastPlaybackJob?.isCompleted != false && currentRootAlsaCleanupThread?.isAlive != true
 
     @Volatile

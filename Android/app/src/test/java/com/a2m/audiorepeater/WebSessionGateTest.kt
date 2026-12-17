@@ -4,6 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebSessionGateTest {
+    @Test fun staleWebStopCannotStopPlaybackStartedOnThePhone() {
+        val gate = WebSessionGate()
+        gate.start("web");gate.bindGeneration(1)
+        assertFalse(gate.stop("web", 2))
+    }
     @Test fun stopBeforePlayRejectsDelayedPlay() {
         val gate = WebSessionGate()
         assertFalse(gate.stop("cancelled"))
