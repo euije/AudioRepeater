@@ -112,6 +112,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG) File(filesDir, "web-control-version").writeText("1")
         if (BuildConfig.DEBUG && intent.getBooleanExtra("debugExportPlayback", false)) {
             Thread {
                 exportPlaybackCapabilities(applicationContext)
@@ -150,6 +151,8 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
     var differentFileDelayText by rememberSaveable { mutableStateOf("0") }
     var playbackState by remember { mutableStateOf<PlaybackUiState>(PlaybackUiState.Idle) }
     var recordingState by remember { mutableStateOf<RecordingUiState>(RecordingUiState.Idle) }
+    var webPlaybackError by remember { mutableStateOf<String?>(null) }
+    var webKeepAwake by remember { mutableStateOf(false) }
     var isImporting by remember { mutableStateOf(false) }
     val initSupported = remember { deviceSupportsInitAlsa() }
     var rootAvailable by remember { mutableStateOf(false) }
@@ -187,6 +190,7 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
             onPathStatusChanged = { playbackPathStatus = it },
             onRecordingStateChanged = { state ->
                 recordingState = state
+                if (state is RecordingUiState.Failed) webPlaybackError = state.message
                 if (state is RecordingUiState.Completed) {
                     scope.launch {
                         snackbarHostState.showSnackbar(
@@ -196,6 +200,7 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
                 }
             },
             onError = { message ->
+                webPlaybackError = message
                 scope.launch {
                     snackbarHostState.showSnackbar(message)
                 }
@@ -203,6 +208,15 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
         )
     }
     val isPlaying = playbackState !is PlaybackUiState.Idle
+    LaunchedEffect(isPlaying, webKeepAwake) {
+        if (webKeepAwake) {
+            kotlinx.coroutines.delay(500)
+            if (!isPlaying && player.isPlaybackSettled()) {
+                (context as? Activity)?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                webKeepAwake = false
+            }
+        }
+    }
     LaunchedEffect(selectedBackend) {
         if (!isPlaying) playbackPathStatus = selectedPlaybackPathStatus(
             useDirectAlsa, useAaudioExclusive, useDirectAlsaInitHijack)
@@ -280,6 +294,81 @@ internal fun AudioRepeaterApp(debugAudioConfig: DebugAudioConfig? = null) {
             player.play(request)
         }
     }
+
+    DebugWebControl(rootCheckComplete && debugConfigLoaded, enabled = debugAudioConfig?.autoPlayOnLoad != true, onCommand = { command ->
+        when (command.getString("action")) {
+            "stop" -> { pendingPlaybackRequest = null; player.stop() }
+            "configure", "play" -> {
+                check(!isPlaying && pendingPlaybackRequest == null && player.isPlaybackSettled()) { "Playback is already active." }
+                val settings = command.getJSONObject("settings")
+                val backend = PlaybackBackend.valueOf(settings.getString("backend"))
+                check(availableBackend(backend, rootAvailable, initSupported) == backend) { "Requested playback path is unavailable." }
+                val requestedProcessing = parseDebugProcessing(settings.getJSONObject("processing").toString())
+                requestedProcessing.validateFor(backend)
+                val same = command.getDouble("repeat_delay")
+                val different = command.getDouble("file_delay")
+                require(same.isFinite() && same in 0.0..3600.0 && different.isFinite() && different in 0.0..3600.0)
+                val entries = command.getJSONArray("entries")
+                require(entries.length() in 0..100)
+                val knownPaths = context.loadPersistedDebugAudioConfig()?.localPaths.orEmpty().toSet()
+                val loaded = (0 until entries.length()).map { i ->
+                    val entry = entries.getJSONObject(i)
+                    val path = entry.getString("path")
+                    require(path in knownPaths && File(path).isFile) { "Reload the playlist before playback." }
+                    val repeats = entry.getInt("repeats")
+                    require(repeats in 1..100000)
+                    WavAudioItem("debug://$path", path, File(path).name, repeats.toString(), entry.getBoolean("enabled"), false)
+                }
+                require(loaded.map { it.localPath }.distinct().size == loaded.size)
+                val selected = loaded.filter { it.isPlaybackEnabled }
+                val record = command.getBoolean("record")
+                if (command.getString("action") == "play") {
+                    require(selected.isNotEmpty()) { "Select at least one file." }
+                    check(!record || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { "Allow microphone access in AudioRepeater first." }
+                }
+                items.clear(); items.addAll(loaded)
+                loaded.forEach { context.setPersistedPlaybackEnabled(it.localPath, it.isPlaybackEnabled) }
+                selectedBackend = backend; processing = requestedProcessing; recordUnprocessed = record
+                defaultRepeatText = command.getInt("default_repeats").toString()
+                sameFileDelayText = same.toString(); differentFileDelayText = different.toString()
+                webPlaybackError = null
+                if (command.getString("action") == "play") {
+                    (context as? Activity)?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    webKeepAwake = true
+                    startOrRequestPlayback(QueuePlaybackRequest(
+                        selected.map { QueueItem(it.uri, it.localPath, it.displayName, it.repeatText.toInt()) },
+                        (same * 1000).roundToLong(), (different * 1000).roundToLong(),
+                        backend == PlaybackBackend.AAUDIO, backend == PlaybackBackend.ALSA_ROOT,
+                        backend == PlaybackBackend.ALSA_INIT, false, false,
+                        settings.optInt("pcm_profile", -1).takeIf { it >= 0 }, record, requestedProcessing))
+                }
+            }
+            else -> error("Unknown web command")
+        }
+    }, status = {
+        JSONObject().put("state", when (playbackState) {
+            is PlaybackUiState.Playing -> "playing"
+            is PlaybackUiState.Waiting -> "waiting"
+            else -> "idle"
+        }).put("settled", player.isPlaybackSettled()).put("error", webPlaybackError ?: JSONObject.NULL)
+            .put("backend", selectedBackend.name).put("processing", debugProcessingJson(processing))
+            .put("record", recordUnprocessed).put("default_repeats", defaultRepeatText)
+            .put("repeat_delay", sameFileDelayText).put("file_delay", differentFileDelayText)
+            .put("path_status", playbackPathStatus)
+            .put("recording", when (val state = recordingState) {
+                is RecordingUiState.Recording -> JSONObject().put("state", "recording").put("file", File(state.filePath).name)
+                is RecordingUiState.Completed -> JSONObject().put("state", "complete").put("file", File(state.filePath).name)
+                else -> JSONObject().put("state", "idle")
+            }).put("entries", org.json.JSONArray().apply { items.forEach {
+                put(JSONObject().put("path", it.localPath).put("repeats", it.repeatText).put("enabled", it.isPlaybackEnabled))
+            } }).apply {
+                when (val state = playbackState) {
+                    is PlaybackUiState.Playing -> { put("file", state.currentDisplayName); put("repeat", state.currentRepeat); put("repeats", state.totalRepeats) }
+                    is PlaybackUiState.Waiting -> { put("file", state.currentDisplayName); put("repeat", state.nextRepeat); put("repeats", state.totalRepeats) }
+                    else -> Unit
+                }
+            }
+    })
 
     DisposableEffect(Unit) {
         onDispose {
@@ -1900,6 +1989,8 @@ private class AudioQueuePlayer(
     private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val playbackMutex = Mutex()
     private var playbackJob: Job? = null
+    private var lastPlaybackJob: Job? = null
+    fun isPlaybackSettled(): Boolean = lastPlaybackJob?.isCompleted != false && currentRootAlsaCleanupThread?.isAlive != true
 
     @Volatile
     private var stopped = true
@@ -2007,6 +2098,7 @@ private class AudioQueuePlayer(
     }
 
     fun stop() {
+        if (playbackJob != null) lastPlaybackJob = playbackJob
         stopped = true
         playbackJob?.cancel()
         playbackJob = null

@@ -22,6 +22,14 @@ Install it on a selected device with `adb -s DEVICE_SERIAL install -r APK_PATH`.
 Debug APKs retain ADB playback controls for local experiments. Release builds
 ignore those controls and do not scan the debug audio directory.
 
+The A2M viewer's `/audiorepeater` page can configure and play the Android queue,
+including per-file repeats and microphone recording. Install a debug APK with
+`DebugWebControl`, open the app, and approve USB debugging. The viewer uses
+app-private `web-control.json` and `web-status.json` files through ADB `run-as`;
+the app opens no network port for this control. It acknowledges each command
+once and retains the last command ID across restarts. Opening the page does not
+start playback. Grant microphone permission in the app before web recording.
+
 The screen contains Playback, Playback effects, Playback output, and Recording:
 
 - Select one playback path: ALSA(root), ALSA(init), AAudio, or AudioTrack.
