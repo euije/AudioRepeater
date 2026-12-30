@@ -1379,9 +1379,13 @@ internal data class RootAlsaProfile(
         val expectedDeviceValue = shellQuote(expectedDevice)
         val expectedNodeValue = shellQuote(pcmNode)
         val pcmPidFileValue = shellQuote(pcmPidFile)
-        // Pixel10 must enter SCHED_RR before its first mmap write. Host-side
-        // log polling can arrive after an underrun during the silent lead.
-        val playbackPrefix = if (usesMmap) "chrt -r 10 " else ""
+        // Enter SCHED_RR before opening PCM. S10's 16 ms write buffer also
+        // needs bounded scheduling latency throughout the packet.
+        val realtimePlayback = usesMmap || expectedDevice == "beyond1"
+        val playbackPrefix = if (realtimePlayback) "chrt -r 10 " else ""
+        val schedulingProof = if (realtimePlayback) {
+            "echo \"A2M_ALSA_PCM_SCHED ${'$'}(chrt -p \"${'$'}pcm_pid\" 2>&1)\""
+        } else ""
         return """
             set -u
             helper=$helper
@@ -1507,6 +1511,7 @@ internal data class RootAlsaProfile(
             done
             echo "A2M_ALSA_PCM_FDS ${'$'}fd_targets"
             echo "A2M_ALSA_PCM_STATUS ${'$'}(echo "${'$'}pcm_status" | tr '\n' ' ')"
+            $schedulingProof
             case "${'$'}fd_targets" in
               *"${'$'}expected_node"*)
                 echo "A2M_ALSA_PCM_FD_LIVE node=${'$'}expected_node pid=${'$'}pcm_pid"
